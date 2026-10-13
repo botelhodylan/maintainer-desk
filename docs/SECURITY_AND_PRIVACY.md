@@ -8,7 +8,8 @@
 - Dependency update setup checks read names of supported root manifests and workflow files. It checks whether `.github/dependabot.yml` or `.github/dependabot.yaml` exists by listing `.github`; it never reads or retains those configuration contents.
 - GitHub Actions YAML is parsed locally as data. The scanner reviews at most 20 workflow files per repository and skips files larger than 256 KB; it never executes workflow code. Findings retain the rule and file path, not YAML contents.
 - Workflow files that exceed the analysis limits or cannot be read are reported as incomplete, never as secure.
-- Derived findings are stored locally and can be deleted from the app.
+- Derived findings are stored locally and can be deleted from the app. Scan coverage is stored only as a small status (`unavailable`, `rate-limited`, or `limited`); API error bodies, response headers, and rate-limit counters are not retained.
+- Scan timestamps are stored locally so the interface can identify snapshots that may be stale.
 - No product analytics or telemetry is collected by default.
 
 ## GitHub access

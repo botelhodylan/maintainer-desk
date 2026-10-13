@@ -12,7 +12,7 @@ Version 1.0 should deliver a dependable, private-by-default maintenance queue wi
 - [x] Show source links, evidence, severity, rationale, and a suggested next action.
 - [x] Include a demo workspace that works without a GitHub token.
 - [x] Include GitHub code-scanning security alerts, with honest unavailable states when code scanning is disabled or access is missing.
-- [ ] Make scan time, stale cache, rate limits, partial permissions, and unsupported evidence easy to understand in the UI.
+- [x] Make scan time, stale cache, rate limits, partial permissions, and unsupported evidence easy to understand in the UI.
 - [ ] Keep category boundaries clear: dependency freshness comes from available Dependabot/Renovate alerts and PRs; code quality comes from GitHub check results. Version-registry comparison and in-app language linters stay out of 1.0.
 
 ## Safe fixes and privacy

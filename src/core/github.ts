@@ -73,10 +73,42 @@ function isPermissionFailure(error: unknown): boolean {
   )
 }
 
+export function isRateLimitFailure(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null || !('status' in error)) return false
+  const status = Number((error as { status?: number }).status)
+  if (status !== 403 && status !== 429) return false
+
+  const response = 'response' in error ? (error as { response?: unknown }).response : undefined
+  const responseHeaders =
+    typeof response === 'object' && response !== null && 'headers' in response
+      ? (response as { headers?: unknown }).headers
+      : undefined
+  const directHeaders = 'headers' in error ? (error as { headers?: unknown }).headers : undefined
+  const headerSource = responseHeaders ?? directHeaders
+  const headers =
+    typeof headerSource === 'object' && headerSource !== null
+      ? (headerSource as Record<string, unknown>)
+      : {}
+  const message =
+    'message' in error && typeof (error as { message?: unknown }).message === 'string'
+      ? (error as { message: string }).message
+      : ''
+
+  const remaining = headers['x-ratelimit-remaining'] ?? headers['X-RateLimit-Remaining']
+  const retryAfter = headers['retry-after'] ?? headers['Retry-After']
+  return (
+    status === 429 ||
+    String(remaining) === '0' ||
+    retryAfter !== undefined ||
+    /rate limit exceeded|secondary rate limit/i.test(message)
+  )
+}
+
 function unavailableFinding(
   repo: Repository,
   category: Finding['category'],
   message: string,
+  coverageIssue: NonNullable<Finding['coverageIssue']> = 'unavailable',
 ): Finding {
   const now = new Date().toISOString()
   const sectionName = {
@@ -93,36 +125,75 @@ function unavailableFinding(
     repositoryName: `${repo.owner}/${repo.name}`,
     category,
     severity: 'info',
-    title: `${sectionName} could not be read`,
+    title:
+      coverageIssue === 'rate-limited'
+        ? `${sectionName} were rate-limited`
+        : coverageIssue === 'limited'
+          ? `${sectionName} are only partially available`
+          : `${sectionName} could not be read`,
     summary: message,
     observedAt: now,
     sourceUrl: repo.htmlUrl,
     rationale:
-      'The available GitHub evidence is incomplete, so this area is marked unavailable rather than healthy.',
+      coverageIssue === 'rate-limited'
+        ? 'GitHub temporarily limited these requests, so this area is marked incomplete rather than healthy.'
+        : 'The available GitHub evidence is incomplete, so this area is marked unavailable rather than healthy.',
     recommendedAction:
-      'Check this token’s selected-repository access and read permissions, then scan again.',
+      coverageIssue === 'rate-limited'
+        ? 'Wait for GitHub’s rate-limit cooldown to pass, then scan again.'
+        : 'Check this token’s selected-repository access and read permissions, then scan again.',
     confidence: 'high',
+    coverageIssue,
     evidence: [
       {
-        label: 'Access status',
-        detail: 'GitHub did not provide this data to the current read-only connection.',
+        label: coverageIssue === 'rate-limited' ? 'Rate-limit status' : 'Access status',
+        detail:
+          coverageIssue === 'rate-limited'
+            ? 'GitHub temporarily limited API requests. Raw response details are not retained.'
+            : 'GitHub did not provide this data to the current read-only connection.',
       },
     ],
   }
 }
 
-async function safely<T>(
-  request: () => Promise<T>,
-): Promise<{ value?: T; failed: boolean; forbidden: boolean; status?: number }> {
+async function safely<T>(request: () => Promise<T>): Promise<{
+  value?: T
+  failed: boolean
+  forbidden: boolean
+  rateLimited: boolean
+  status?: number
+}> {
   try {
-    return { value: await request(), failed: false, forbidden: false }
+    return { value: await request(), failed: false, forbidden: false, rateLimited: false }
   } catch (error) {
     const status =
       typeof error === 'object' && error !== null && 'status' in error
         ? Number((error as { status: number }).status)
         : undefined
-    return { failed: true, forbidden: isPermissionFailure(error), status }
+    const rateLimited = isRateLimitFailure(error)
+    return {
+      failed: true,
+      forbidden: !rateLimited && isPermissionFailure(error),
+      rateLimited,
+      status,
+    }
   }
+}
+
+function coverageIssueForRequest(result: {
+  rateLimited: boolean
+}): NonNullable<Finding['coverageIssue']> {
+  return result.rateLimited ? 'rate-limited' : 'unavailable'
+}
+
+function requestFailureMessage(
+  result: { forbidden: boolean; rateLimited: boolean },
+  permissionMessage: string,
+  genericMessage: string,
+): string {
+  if (result.rateLimited)
+    return 'GitHub rate-limited this request. Wait for the cooldown to pass, then scan again.'
+  return result.forbidden ? permissionMessage : genericMessage
 }
 
 function isWorkflowFileContent(value: unknown): value is { content: string; encoding: string } {
@@ -144,6 +215,7 @@ function workflowAuditUnavailableFinding(
   summary: string,
   recommendedAction: string,
   observedAt: string,
+  coverageIssue: NonNullable<Finding['coverageIssue']> = 'unavailable',
 ): Finding {
   return {
     id: repo.id + '-workflow-audit-' + rule,
@@ -160,6 +232,7 @@ function workflowAuditUnavailableFinding(
       'The workflow security review is incomplete, so these checks are marked unavailable.',
     recommendedAction,
     confidence: 'high',
+    coverageIssue,
     evidence: [
       {
         label: 'Workflow access',
@@ -194,6 +267,7 @@ function workflowFileTooLargeFinding(
     rationale: 'Large files are skipped to keep local workflow analysis bounded.',
     recommendedAction: 'Review this workflow manually or reduce the file size, then scan again.',
     confidence: 'high',
+    coverageIssue: 'limited',
     evidence: [
       {
         label: 'Workflow definition',
@@ -360,7 +434,18 @@ export async function scanRepository(
       })
     }
   } else if (contentsResult.failed) {
-    findings.push(unavailableFinding(repo, 'documentation', 'Repository files could not be read.'))
+    findings.push(
+      unavailableFinding(
+        repo,
+        'documentation',
+        requestFailureMessage(
+          contentsResult,
+          'The token does not have Contents read access for this repository.',
+          'Repository files could not be read from GitHub.',
+        ),
+        coverageIssueForRequest(contentsResult),
+      ),
+    )
   }
 
   const hasGithubDirectory =
@@ -408,7 +493,11 @@ export async function scanRepository(
             return {
               filePath,
               findings: [] as Finding[],
-              unavailable: result.failed,
+              coverageIssue: result.rateLimited
+                ? ('rate-limited' as const)
+                : result.failed
+                  ? ('unavailable' as const)
+                  : ('limited' as const),
               oversized: false,
             }
           }
@@ -418,16 +507,26 @@ export async function scanRepository(
             result.value.data.encoding !== 'base64' ||
             compactContent.length > Math.ceil((MAX_WORKFLOW_FILE_BYTES * 4) / 3)
           ) {
-            return { filePath, findings: [] as Finding[], unavailable: false, oversized: true }
+            return {
+              filePath,
+              findings: [] as Finding[],
+              coverageIssue: 'limited' as const,
+              oversized: true,
+            }
           }
           const source = Buffer.from(compactContent, 'base64').toString('utf8')
           if (Buffer.byteLength(source, 'utf8') > MAX_WORKFLOW_FILE_BYTES) {
-            return { filePath, findings: [] as Finding[], unavailable: false, oversized: true }
+            return {
+              filePath,
+              findings: [] as Finding[],
+              coverageIssue: 'limited' as const,
+              oversized: true,
+            }
           }
           return {
             filePath,
             findings: auditWorkflowYaml(repo, filePath, source, observedAt),
-            unavailable: false,
+            coverageIssue: undefined,
             oversized: false,
           }
         }),
@@ -437,19 +536,43 @@ export async function scanRepository(
         if (result.oversized)
           findings.push(workflowFileTooLargeFinding(repo, result.filePath, observedAt))
       }
-      const unavailableCount = fileResults.filter((result) => result.unavailable).length
-      if (unavailableCount > 0) {
+      const incompleteFiles = fileResults.filter(
+        (result) => result.coverageIssue && !result.oversized,
+      )
+      if (incompleteFiles.length > 0) {
+        const coverageIssue = incompleteFiles.some(
+          (result) => result.coverageIssue === 'rate-limited',
+        )
+          ? 'rate-limited'
+          : incompleteFiles.some((result) => result.coverageIssue === 'unavailable')
+            ? 'unavailable'
+            : 'limited'
+        const title =
+          coverageIssue === 'rate-limited'
+            ? 'GitHub rate-limited some workflow files'
+            : coverageIssue === 'limited'
+              ? 'Some workflow files could not be analyzed'
+              : 'Some workflow files could not be reviewed'
         findings.push(
           workflowAuditUnavailableFinding(
             repo,
             'files-unavailable',
-            'Some workflow files could not be reviewed',
-            unavailableCount +
+            title,
+            incompleteFiles.length +
               ' workflow file' +
-              (unavailableCount === 1 ? ' could' : 's could') +
-              ' not be read. Results for those files are unknown.',
-            'Check Contents read access for this repository, then scan again.',
+              (incompleteFiles.length === 1 ? ' could' : 's could') +
+              (coverageIssue === 'rate-limited'
+                ? ' not be read before GitHub applied a rate limit.'
+                : coverageIssue === 'limited'
+                  ? ' not be analyzed. Results for those files are unknown.'
+                  : ' not be read. Results for those files are unknown.'),
+            coverageIssue === 'rate-limited'
+              ? 'Wait for GitHub’s rate-limit cooldown to pass, then scan again.'
+              : coverageIssue === 'limited'
+                ? 'Review these workflow files manually or reduce their size, then scan again.'
+                : 'Check Contents read access for this repository, then scan again.',
             observedAt,
+            coverageIssue,
           ),
         )
       }
@@ -464,6 +587,7 @@ export async function scanRepository(
               ' workflow files were reviewed; additional workflow files are unknown.',
             'Review the remaining workflow files manually.',
             observedAt,
+            'limited',
           ),
         )
       }
@@ -477,8 +601,11 @@ export async function scanRepository(
           'directory-unavailable',
           'Workflow definitions could not be reviewed',
           'The workflow directory could not be read. Results are unknown.',
-          'Check repository Contents access and connectivity, then scan again.',
+          workflowDirectory?.rateLimited
+            ? 'Wait for GitHub’s rate-limit cooldown to pass, then scan again.'
+            : 'Check repository Contents access and connectivity, then scan again.',
           observedAt,
+          workflowDirectory?.rateLimited ? 'rate-limited' : 'unavailable',
         ),
       )
     }
@@ -537,7 +664,12 @@ export async function scanRepository(
         const unavailable = unavailableFinding(
           repo,
           'dependencies',
-          'Dependabot configuration could not be checked, so setup status is unknown.',
+          requestFailureMessage(
+            githubDirectory ?? { forbidden: false, rateLimited: false },
+            'Dependabot configuration could not be checked because .github is not readable.',
+            'Dependabot configuration could not be checked, so setup status is unknown.',
+          ),
+          githubDirectory?.rateLimited ? 'rate-limited' : 'unavailable',
         )
         findings.push({
           ...unavailable,
@@ -589,9 +721,12 @@ export async function scanRepository(
       unavailableFinding(
         repo,
         'workflows',
-        workflowResult.forbidden
-          ? 'The token does not have Actions read access for this repository.'
-          : 'Workflow runs could not be read from GitHub.',
+        requestFailureMessage(
+          workflowResult,
+          'The token does not have Actions read access for this repository.',
+          'Workflow runs could not be read from GitHub.',
+        ),
+        coverageIssueForRequest(workflowResult),
       ),
     )
   }
@@ -631,9 +766,12 @@ export async function scanRepository(
       unavailableFinding(
         repo,
         'quality',
-        checksResult.forbidden
-          ? 'The token does not have Checks read access for this repository.'
-          : 'Repository checks could not be read from GitHub.',
+        requestFailureMessage(
+          checksResult,
+          'The token does not have Checks read access for this repository.',
+          'Repository checks could not be read from GitHub.',
+        ),
+        coverageIssueForRequest(checksResult),
       ),
     )
   }
@@ -678,9 +816,12 @@ export async function scanRepository(
       unavailableFinding(
         repo,
         'security',
-        alertsResult.forbidden
-          ? 'Dependabot alerts are unavailable to this token for this repository.'
-          : 'Dependabot alerts could not be read from GitHub.',
+        requestFailureMessage(
+          alertsResult,
+          'Dependabot alerts are unavailable to this token for this repository.',
+          'Dependabot alerts could not be read from GitHub.',
+        ),
+        coverageIssueForRequest(alertsResult),
       ),
     )
   }
@@ -737,17 +878,23 @@ export async function scanRepository(
     const codeScanningFinding = unavailableFinding(
       repo,
       'security',
-      codeScanningResult.status === 403
-        ? 'Grant this token Code scanning alerts: read access to include GitHub code scanning results.'
-        : 'GitHub code scanning may be disabled for this repository, or its alerts are unavailable to this token.',
+      codeScanningResult.rateLimited
+        ? 'GitHub rate-limited code-scanning alert reads for this repository.'
+        : codeScanningResult.status === 403
+          ? 'Grant this token Code scanning alerts: read access to include GitHub code scanning results.'
+          : 'GitHub code scanning may be disabled for this repository, or its alerts are unavailable to this token.',
+      coverageIssueForRequest(codeScanningResult),
     )
     findings.push({
       ...codeScanningFinding,
       id: `${id}-code-scanning-unavailable`,
-      title: 'Code scanning alerts could not be read',
+      title: codeScanningResult.rateLimited
+        ? 'GitHub rate-limited code scanning alerts'
+        : 'Code scanning alerts could not be read',
       sourceUrl: `${htmlUrl}/security/code-scanning`,
-      recommendedAction:
-        'Check whether code scanning is enabled and, if it is, grant the token Code scanning alerts: read access.',
+      recommendedAction: codeScanningResult.rateLimited
+        ? 'Wait for GitHub’s rate-limit cooldown to pass, then scan again.'
+        : 'Check whether code scanning is enabled and, if it is, grant the token Code scanning alerts: read access.',
     })
   }
 
@@ -787,9 +934,12 @@ export async function scanRepository(
       unavailableFinding(
         repo,
         'dependencies',
-        dependencyPrsResult.forbidden
-          ? 'The token does not have Pull requests read access for this repository.'
-          : 'Open dependency update pull requests could not be read from GitHub.',
+        requestFailureMessage(
+          dependencyPrsResult,
+          'The token does not have Pull requests read access for this repository.',
+          'Open dependency update pull requests could not be read from GitHub.',
+        ),
+        coverageIssueForRequest(dependencyPrsResult),
       ),
     )
   }
@@ -815,16 +965,33 @@ export async function scanRepository(
         latestAuthor && (latestAuthor === owner || latestAuthor === accountLogin),
       )
       const needsReply = !maintainerReplied && (comments.length === 0 || latestAuthor !== owner)
-      return { issue, latestComment, comments, needsReply, commentsUnavailable: result.failed }
+      return {
+        issue,
+        latestComment,
+        comments,
+        needsReply,
+        commentsUnavailable: result.failed,
+        commentsRateLimited: result.rateLimited,
+      }
     }),
   )
-  for (const { issue, latestComment, comments, needsReply, commentsUnavailable } of threads) {
+  for (const {
+    issue,
+    latestComment,
+    comments,
+    needsReply,
+    commentsUnavailable,
+    commentsRateLimited,
+  } of threads) {
     if (commentsUnavailable) {
       findings.push(
         unavailableFinding(
           repo,
           'issues',
-          'Issue comments could not be read, so unanswered threads are not inferred.',
+          commentsRateLimited
+            ? 'GitHub rate-limited issue comment reads, so unanswered threads are not inferred.'
+            : 'Issue comments could not be read, so unanswered threads are not inferred.',
+          commentsRateLimited ? 'rate-limited' : 'unavailable',
         ),
       )
       break
@@ -862,9 +1029,12 @@ export async function scanRepository(
       unavailableFinding(
         repo,
         'issues',
-        issuesResult.forbidden
-          ? 'The token does not have Issues read access for this repository.'
-          : 'Open issues could not be read from GitHub.',
+        requestFailureMessage(
+          issuesResult,
+          'The token does not have Issues read access for this repository.',
+          'Open issues could not be read from GitHub.',
+        ),
+        coverageIssueForRequest(issuesResult),
       ),
     )
   return findings

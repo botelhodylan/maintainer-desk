@@ -10,6 +10,7 @@ export const findingCategorySchema = z.enum([
 ])
 
 export const severitySchema = z.enum(['critical', 'high', 'medium', 'low', 'info'])
+export const findingCoverageIssueSchema = z.enum(['unavailable', 'rate-limited', 'limited'])
 
 export const evidenceSchema = z.object({
   label: z.string(),
@@ -33,6 +34,7 @@ export const findingSchema = z.object({
   recommendedAction: z.string(),
   confidence: z.enum(['high', 'medium', 'low']),
   evidence: z.array(evidenceSchema),
+  coverageIssue: findingCoverageIssueSchema.optional(),
   status: z.enum(['open', 'resolved', 'dismissed']).default('open'),
   fixPreview: z
     .object({

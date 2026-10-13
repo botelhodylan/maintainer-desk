@@ -55,6 +55,7 @@ function finding(
   severity: Finding['severity'],
   recommendedAction: string,
   observedAt: string,
+  coverageIssue?: NonNullable<Finding['coverageIssue']>,
 ): Finding {
   const fileId = filePath
     .toLowerCase()
@@ -74,6 +75,7 @@ function finding(
       'This finding comes from a local static review of a GitHub Actions workflow definition.',
     recommendedAction,
     confidence: 'medium',
+    ...(coverageIssue ? { coverageIssue } : {}),
     evidence: [
       {
         label: 'Workflow definition',
@@ -107,6 +109,7 @@ export function auditWorkflowYaml(
         'low',
         'Check the workflow syntax and scan again.',
         observedAt,
+        'limited',
       ),
     ]
   }

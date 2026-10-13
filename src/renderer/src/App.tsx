@@ -30,6 +30,8 @@ import FindingDetail from './components/FindingDetail'
 import FindingRow from './components/FindingRow'
 import FixPreviewDialog from './components/FixPreviewDialog'
 import PullRequestDialog from './components/PullRequestDialog'
+import ScanStatusBanner from './components/ScanStatusBanner'
+import { getScanFreshness } from './utils/scanFreshness'
 
 type Route = 'queue' | 'repositories' | 'settings'
 type CategoryFilter = 'all' | FindingCategory
@@ -50,12 +52,6 @@ function isOpenFinding(finding: Finding): boolean {
 
 function initials(repository: Repository): string {
   return repository.name.slice(0, 2).toUpperCase()
-}
-
-function safeDate(value: string | null): string {
-  if (!value) return 'Not scanned yet'
-  const date = new Date(value)
-  return Number.isNaN(date.getTime()) ? 'Date unavailable' : `Updated ${date.toLocaleString()}`
 }
 
 function EmptyQueue({ connected, onConnect }: { connected: boolean; onConnect: () => void }) {
@@ -170,6 +166,7 @@ export default function App() {
   const failingCount = findings.filter(
     (finding) => finding.category === 'workflows' && isOpenFinding(finding),
   ).length
+  const scanFreshness = getScanFreshness(snapshot?.lastScanAt ?? null)
 
   async function handleScan() {
     if (!state?.connected || scanning) return
@@ -243,6 +240,14 @@ export default function App() {
   function openFindingAction() {
     if (!activeFinding) return
     setFixOpen(true)
+  }
+
+  function reviewCoverageFinding(finding: Finding) {
+    setRoute('queue')
+    setFilter(finding.category)
+    setRepositoryFilter(finding.repositoryId)
+    setSearch('')
+    setSelectedFindingId(finding.id)
   }
 
   if (loading || !state) {
@@ -476,7 +481,7 @@ export default function App() {
               <div className="page-heading__actions">
                 <span className="scan-age">
                   <Clock3 size={13} />
-                  {safeDate(snapshot?.lastScanAt ?? null)}
+                  <span title={scanFreshness.exactLabel}>Scanned {scanFreshness.ageLabel}</span>
                 </span>
                 <button
                   className="icon-button"
@@ -506,18 +511,18 @@ export default function App() {
                 </button>
               </div>
             )}
-            {!demo && !state.connected && snapshot?.repositories.length ? (
-              <div className="cache-banner">
-                <span className="cache-banner__dot" />
-                <span>
-                  Showing a local snapshot from {safeDate(snapshot.lastScanAt)}. Reconnect to
-                  refresh it.
-                </span>
-                <button className="text-link" type="button" onClick={() => setConnectOpen(true)}>
-                  Reconnect
-                </button>
-              </div>
-            ) : null}
+            {!demo && (
+              <ScanStatusBanner
+                connected={state.connected}
+                hasLocalRepositories={Boolean(snapshot?.repositories.length)}
+                lastScanAt={snapshot?.lastScanAt ?? null}
+                findings={findings}
+                scanning={scanning}
+                onReconnect={() => setConnectOpen(true)}
+                onScan={() => void handleScan()}
+                onReview={reviewCoverageFinding}
+              />
+            )}
 
             <section className="summary-strip" aria-label="Finding summary">
               <SummaryStat

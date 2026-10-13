@@ -29,7 +29,7 @@ Maintainers often inspect Actions, Dependabot, checks, repository files, and iss
 | Code quality  | Failed GitHub check runs on the default branch.                                                                                     |
 | Issues        | Older open issues whose latest visible comment may be waiting for a maintainer response.                                            |
 
-An unavailable API area is labeled **could not be read**. Maintainer Desk does not treat missing permissions as a clean result. Prioritization is deterministic and visible: severity, evidence confidence, then issue age.
+An unavailable, rate-limited, or partially analyzed area is labeled **incomplete**. Maintainer Desk does not treat missing permissions or unknown evidence as a clean result. Prioritization is deterministic and visible: severity, evidence confidence, then issue age.
 
 Workflow definitions are parsed locally as data and are never executed. The audit reviews at most 20 YAML workflow files per repository, up to 256 KB each. Findings keep the rule and file path, not the workflow contents; files beyond those limits or unavailable files are explicitly marked as incomplete.
 

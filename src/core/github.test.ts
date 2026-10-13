@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
-import { createRemediationPullRequest, scanRepository, type GitHubClient } from './github'
+import {
+  createRemediationPullRequest,
+  isRateLimitFailure,
+  scanRepository,
+  type GitHubClient,
+} from './github'
 import { createDependabotConfig, detectDependabotEcosystems } from './dependabotConfig'
 import type { Repository } from './types'
 
@@ -44,6 +49,25 @@ function fakeClient(overrides: Record<string, unknown> = {}): GitHubClient {
 }
 
 describe('read-only repository scan', () => {
+  it('recognizes primary and secondary GitHub rate-limit responses', () => {
+    expect(
+      isRateLimitFailure({
+        status: 403,
+        response: { headers: { 'x-ratelimit-remaining': '0' } },
+      }),
+    ).toBe(true)
+    expect(
+      isRateLimitFailure({
+        status: 403,
+        message: 'You have exceeded a secondary rate limit.',
+      }),
+    ).toBe(true)
+    expect(isRateLimitFailure({ status: 429, message: 'Too many requests' })).toBe(true)
+    expect(
+      isRateLimitFailure({ status: 403, message: 'Resource not accessible by integration' }),
+    ).toBe(false)
+  })
+
   it('surfaces an old issue thread without retaining comment text', async () => {
     const client = fakeClient()
     const issues = client.rest.issues as unknown as {
@@ -98,6 +122,7 @@ describe('read-only repository scan', () => {
     expect(workflowFinding?.severity).toBe('info')
     expect(workflowFinding?.title).toContain('could not be read')
     expect(workflowFinding?.summary).toContain('Actions read access')
+    expect(workflowFinding?.coverageIssue).toBe('unavailable')
   })
 
   it('surfaces open Dependabot and Renovate update pull requests', async () => {
@@ -250,6 +275,31 @@ describe('read-only repository scan', () => {
     expect(unavailable?.severity).toBe('info')
     expect(unavailable?.summary).toContain('may be disabled')
     expect(unavailable?.title).toBe('Code scanning alerts could not be read')
+    expect(unavailable?.coverageIssue).toBe('unavailable')
+  })
+
+  it('marks rate-limited data separately without retaining response headers', async () => {
+    const client = fakeClient()
+    const codeScanning = client.rest.codeScanning as unknown as {
+      listAlertsForRepo: ReturnType<typeof vi.fn>
+    }
+    codeScanning.listAlertsForRepo.mockRejectedValue(
+      Object.assign(new Error('You have exceeded a secondary rate limit.'), {
+        status: 403,
+        response: { headers: { 'retry-after': '60', 'x-ratelimit-remaining': '42' } },
+      }),
+    )
+
+    const findings = await scanRepository(client, repository, 'maintainer')
+    const limited = findings.find((finding) => finding.id === '456-code-scanning-unavailable')
+
+    expect(limited).toMatchObject({
+      title: 'GitHub rate-limited code scanning alerts',
+      coverageIssue: 'rate-limited',
+      recommendedAction: expect.stringContaining('cooldown'),
+    })
+    expect(JSON.stringify(limited)).not.toContain('retry-after')
+    expect(JSON.stringify(limited)).not.toContain('x-ratelimit-remaining')
   })
 
   it('proposes weekly Dependabot updates for supported manifests and workflows', async () => {

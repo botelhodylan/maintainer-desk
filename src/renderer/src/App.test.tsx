@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import type { AppState, MaintainerDeskApi } from '../../core/types'
+import type { AppState, Finding, MaintainerDeskApi, Repository } from '../../core/types'
 import App from './App'
 
 const demoState: AppState = {
@@ -26,6 +26,33 @@ const api: MaintainerDeskApi = {
   disconnect: vi.fn(async () => {}),
   clearLocalData: vi.fn(async () => {}),
   openExternal: vi.fn(async () => true),
+}
+
+const privateRepository: Repository = {
+  id: 'private-42',
+  owner: 'maintainer',
+  name: 'private-project',
+  description: null,
+  private: true,
+  defaultBranch: 'main',
+  htmlUrl: 'https://github.com/maintainer/private-project',
+  updatedAt: '2026-10-12T12:00:00.000Z',
+}
+
+const rateLimitedFinding: Finding = {
+  id: 'private-42-workflow-audit-files-unavailable',
+  repositoryId: privateRepository.id,
+  repositoryName: 'maintainer/private-project',
+  category: 'workflows',
+  severity: 'info',
+  title: 'GitHub rate-limited some workflow files',
+  summary: 'Some workflow files could not be reviewed before GitHub applied a rate limit.',
+  observedAt: '2026-10-12T12:00:00.000Z',
+  rationale: 'Workflow evidence is incomplete.',
+  recommendedAction: 'Wait for the GitHub rate-limit cooldown, then scan again.',
+  confidence: 'high',
+  coverageIssue: 'rate-limited',
+  evidence: [{ label: 'Workflow files', detail: 'Some workflow files could not be read.' }],
 }
 
 afterEach(() => {
@@ -82,5 +109,69 @@ describe('Maintainer Desk workspace', () => {
       ),
     ).toBeInTheDocument()
     expect(screen.getByRole('checkbox', { name: /Remember me/ })).toBeEnabled()
+  })
+
+  it('keeps stale and rate-limited scan coverage visible and opens the affected finding', async () => {
+    const user = userEvent.setup()
+    const state: AppState = {
+      ...demoState,
+      account: { login: 'maintainer', avatarUrl: '' },
+      connected: true,
+      snapshot: {
+        repositories: [privateRepository],
+        selectedRepositoryIds: [privateRepository.id],
+        findings: [rateLimitedFinding],
+        lastScanAt: new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString(),
+      },
+    }
+    const liveApi: MaintainerDeskApi = {
+      ...api,
+      getState: vi.fn(async () => state),
+      scan: vi.fn(async () => ({
+        ok: true as const,
+        findings: [rateLimitedFinding],
+        scannedRepositoryIds: [privateRepository.id],
+        scannedAt: new Date().toISOString(),
+      })),
+    }
+    Object.defineProperty(window, 'maintainerDesk', { configurable: true, value: liveApi })
+    render(<App />)
+
+    expect(await screen.findByText('Last scan was 2 days ago')).toBeInTheDocument()
+    expect(screen.getByText('Some results are incomplete')).toBeInTheDocument()
+    expect(screen.getByText(/GitHub rate-limited some requests/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Review checks' }))
+    expect(
+      screen.getByRole('heading', { name: 'GitHub rate-limited some workflow files' }),
+    ).toBeInTheDocument()
+    expect(screen.getByText(/Scan coverage is incomplete/)).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Scan again' }))
+    expect(liveApi.scan).toHaveBeenCalledOnce()
+  })
+
+  it('labels a disconnected local snapshot as potentially out of date', async () => {
+    const user = userEvent.setup()
+    const state: AppState = {
+      ...demoState,
+      snapshot: {
+        repositories: [privateRepository],
+        selectedRepositoryIds: [privateRepository.id],
+        findings: [rateLimitedFinding],
+        lastScanAt: new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString(),
+      },
+    }
+    Object.defineProperty(window, 'maintainerDesk', {
+      configurable: true,
+      value: { ...api, getState: vi.fn(async () => state) },
+    })
+    render(<App />)
+
+    expect(await screen.findByText('Offline snapshot')).toBeInTheDocument()
+    expect(screen.getByText(/may be out of date/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Reconnect' }))
+    expect(
+      screen.getByRole('dialog', { name: 'Connect with read-only access' }),
+    ).toBeInTheDocument()
   })
 })

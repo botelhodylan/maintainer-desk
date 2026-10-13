@@ -86,6 +86,7 @@ describe('GitHub Actions workflow audit', () => {
 
     expect(findings).toHaveLength(1)
     expect(findings[0].title).toBe('A workflow file could not be analyzed')
+    expect(findings[0].coverageIssue).toBe('limited')
     expect(JSON.stringify(findings)).not.toContain('private-parser-marker')
   })
 })

@@ -40,6 +40,21 @@ test.beforeEach(async ({ page }) => {
         explanation: 'Review this sample guide.',
       },
     }
+    const coverageFinding: Finding = {
+      id: 'live-workflow-coverage',
+      repositoryId: repository.id,
+      repositoryName: 'example-org/docs-site',
+      category: 'workflows',
+      severity: 'info',
+      title: 'GitHub rate-limited some workflow files',
+      summary: 'Workflow evidence is incomplete because GitHub temporarily rate-limited the scan.',
+      observedAt: '2026-10-12T12:00:00.000Z',
+      rationale: 'Incomplete evidence is not a healthy check result.',
+      recommendedAction: 'Wait for the cooldown, then scan again.',
+      confidence: 'high',
+      coverageIssue: 'rate-limited',
+      evidence: [{ label: 'Workflow files', detail: 'Some workflow files could not be read.' }],
+    }
     const state: AppState = {
       account: { login: 'maintainer', avatarUrl: '' },
       connected: false,
@@ -63,10 +78,15 @@ test.beforeEach(async ({ page }) => {
         state.snapshot.selectedRepositoryIds = ids
       },
       scan: async () => {
-        const scannedAt = '2026-10-12T12:01:00.000Z'
-        state.snapshot.findings = [finding]
+        const scannedAt = new Date().toISOString()
+        state.snapshot.findings = [finding, coverageFinding]
         state.snapshot.lastScanAt = scannedAt
-        return { ok: true, findings: [finding], scannedRepositoryIds: [repository.id], scannedAt }
+        return {
+          ok: true,
+          findings: [finding, coverageFinding],
+          scannedRepositoryIds: [repository.id],
+          scannedAt,
+        }
       },
       createPullRequest: async () => ({
         ok: true,
@@ -102,6 +122,19 @@ test('connects, selects one repository, scans, and inspects an evidence-backed f
   await page.getByRole('button', { name: 'Save selection' }).click()
   await expect(page.getByRole('button', { name: 'Scan selected' })).toBeEnabled()
   await page.getByRole('button', { name: 'Scan selected' }).click()
+  await expect(page.getByRole('heading', { name: 'Add a CONTRIBUTING.md' })).toBeVisible()
+  const coverageStatus = page.getByRole('status', { name: 'Scan coverage status' })
+  await expect(coverageStatus).toContainText('Some results are incomplete')
+  await expect(coverageStatus).toContainText('GitHub rate-limited some requests')
+  await expect(coverageStatus).toContainText('Wait for the cooldown')
+  const partialScanAudit = await new AxeBuilder({ page }).analyze()
+  expect(partialScanAudit.violations).toEqual([])
+  await coverageStatus.getByRole('button', { name: 'Review checks' }).click()
+  await expect(
+    page.getByRole('heading', { name: 'GitHub rate-limited some workflow files' }),
+  ).toBeVisible()
+  await page.getByRole('button', { name: 'All signals' }).click()
+  await page.getByRole('button', { name: /Add a CONTRIBUTING\.md/ }).click()
   await expect(page.getByRole('heading', { name: 'Add a CONTRIBUTING.md' })).toBeVisible()
   await page.getByRole('button', { name: 'Review local fix' }).click()
   await expect(page.getByRole('dialog', { name: 'Review the suggested change' })).toBeVisible()

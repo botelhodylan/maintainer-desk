@@ -4,6 +4,7 @@ import {
   createGitHubClient,
   createRemediationPullRequest,
   getAccount,
+  isRateLimitFailure,
   listRepositories,
   scanRepository,
 } from '../core/github'
@@ -68,11 +69,12 @@ function safeGitHubError(error: unknown): string {
     typeof error === 'object' && error !== null && 'status' in error
       ? Number((error as { status: number }).status)
       : 0
+  if (isRateLimitFailure(error))
+    return 'GitHub rate-limited this request. Wait for its cooldown to pass, then try again.'
   if (status === 401) return 'GitHub rejected this token. Check that it is current, then try again.'
   if (status === 403)
     return 'GitHub denied access. Confirm the token’s selected repositories and read permissions.'
   if (status === 404) return 'GitHub could not find a repository available to this token.'
-  if (status === 429) return 'GitHub rate-limited this request. Wait a bit, then try again.'
   return 'Could not connect to GitHub. Check the network and token, then try again.'
 }
 
