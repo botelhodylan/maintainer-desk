@@ -14,6 +14,8 @@ Pull requests require the full CI matrix. Maintainer review is expected even tho
 
 The `main` branch requires pull requests, current results from all four checks, and resolved review conversations. Administrators follow the same rules; force pushes and branch deletion are disabled, and linear history is required. The repository accepts squash merges only and deletes merged branches automatically.
 
+An active repository ruleset protects version tags matching `v*` from updates and deletion. Create a new SemVer tag for a corrected release; do not move or reuse an existing version tag.
+
 ## Version and release cycle
 
 1. Pick a SemVer version and update `package.json` in a pull request. The `v`-prefixed Git tag must exactly match that version (for example, `1.0.0-rc.1` uses tag `v1.0.0-rc.1`).

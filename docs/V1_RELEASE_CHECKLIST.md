@@ -33,6 +33,7 @@ Version 1.0 should deliver a dependable, private-by-default maintenance queue wi
 - [ ] Test clean install, launch, upgrade/replacement, and uninstall on Windows, macOS, and Linux. Document any operating-system warning for unsigned installers.
 - [x] Provide setup, permissions, troubleshooting, contribution, vulnerability-reporting, Apache-2.0 license, and release-process documentation; review generated release notes before a stable announcement.
 - [x] Require a pull request and all four quality/packaging checks before merging to `main`; keep checks up to date and block force pushes.
+- [x] Protect `v*` version tags from updates and deletion so releases stay tied to their original source commit.
 - [x] Configure tagged releases to publish only version-matched tags that point to `main`. Publish the 1.0 tag only after the remaining launch gates are approved.
 
 ## Deliberately post-1.0
