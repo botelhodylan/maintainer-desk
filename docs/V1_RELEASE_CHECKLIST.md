@@ -2,6 +2,8 @@
 
 Version 1.0 should deliver a dependable, private-by-default maintenance queue with evidence people can act on. This is a release gate, not a promise to implement every repository linter or replace GitHub's specialized security tools.
 
+Run the [1.0 acceptance test plan](V1_ACCEPTANCE_TEST_PLAN.md) for the private-repository, credential, beta, and installer gates below. Keep skipped or mock-only checks open.
+
 ## Product promise
 
 - [x] Show failed Actions runs and failed default-branch checks.

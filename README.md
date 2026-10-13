@@ -99,6 +99,7 @@ The package commands target the current platform. GitHub Actions checks packagin
 - [Security and privacy](docs/SECURITY_AND_PRIVACY.md)
 - [Troubleshooting](docs/TROUBLESHOOTING.md)
 - [1.0 release checklist](docs/V1_RELEASE_CHECKLIST.md)
+- [1.0 acceptance test plan](docs/V1_ACCEPTANCE_TEST_PLAN.md)
 - [Pull request and release process](docs/RELEASE_PROCESS.md)
 - [Design system](DESIGN.md)
 - [Contributing](CONTRIBUTING.md)
