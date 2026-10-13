@@ -1,3 +1,5 @@
+import semver from 'semver'
+
 export function getReleaseValidationErrors({
   tagName,
   packageVersion,
@@ -6,6 +8,9 @@ export function getReleaseValidationErrors({
 }) {
   const errors = []
 
+  if (typeof packageVersion !== 'string' || semver.valid(packageVersion) !== packageVersion) {
+    errors.push(`package.json version ${JSON.stringify(packageVersion)} must be valid SemVer.`)
+  }
   if (tagName !== `v${packageVersion}`) {
     errors.push(`Tag ${tagName} does not match package.json version v${packageVersion}.`)
   }
