@@ -1,0 +1,47 @@
+# Troubleshooting
+
+This guide covers common connection, scan, storage, and pull request issues. Maintainer Desk does not collect diagnostic telemetry. When reporting a problem, share the app version, operating system, and the exact error message. Never share a GitHub token, private source code, or sensitive repository details.
+
+## GitHub connection
+
+If Maintainer Desk cannot connect or does not list a repository:
+
+1. Check that the fine-grained personal access token is active and has access to the repositories you selected.
+2. Confirm the required read permissions in the [setup instructions](../README.md#connect-github). GitHub includes Metadata automatically.
+3. If the token was revoked or expired, create a new one and connect again.
+
+The token stays in memory unless you select **Remember me**. A read-only token cannot create a pull request.
+
+## Incomplete scan results
+
+Open the scan status banner and select **Review checks** to see which evidence is missing.
+
+- **Unavailable:** GitHub did not provide the data, often because the token lacks a permission or code scanning is not enabled. Maintainer Desk does not treat unavailable data as a clean result.
+- **Rate limited:** Wait for GitHub's cooldown, then scan again.
+- **Limited workflow evidence:** Maintainer Desk analyzes at most 20 workflow files per repository and skips files over 256 KB. It reports missing evidence instead of declaring those checks clear.
+
+To fix missing permissions, update the fine-grained token's repository permissions and reconnect. The scanner reads workflow files as data and never executes them.
+
+## Offline snapshots and secure storage
+
+Maintainer Desk saves offline repository data and findings in the app's local data directory using Electron's OS secure storage. If secure storage is unavailable, new changes remain in memory for the current session. Any earlier snapshot stays on disk.
+
+- **Secure storage unavailable:** Restore access to the operating system's credential store and restart Maintainer Desk. On Linux, Maintainer Desk refuses Electron's `basic_text` fallback.
+- **An existing snapshot is not encrypted:** Maintainer Desk preserves it and shows a warning. Restore secure storage and restart to migrate it, or choose **Clear local data** in Settings to delete it.
+- **An encrypted snapshot cannot be opened:** Restore the same operating system account and credential store used to create it, then restart. If the snapshot cannot be recovered, clear local data to remove it.
+
+**Disconnect** removes the active session and remembered token but keeps the offline snapshot. **Clear local data** deletes the snapshot and remembered token.
+
+## Remember me
+
+Remember me is available only when OS secure storage is available. If the option is disabled, you can still connect for the current session; Maintainer Desk will not save the token. If a remembered session does not load after restarting, restore access to the same OS credential store or reconnect with an active token.
+
+## Creating a pull request
+
+Pull request creation uses a separate one-time token with **Contents: read and write** and **Pull requests: read and write** for the selected repository. Maintainer Desk does not save this token or merge the pull request.
+
+If a fix preview is stale, its target file already exists, or repository contents changed since the preview was created, scan again and review the updated preview. Maintainer Desk will not overwrite a conflicting file.
+
+## Still stuck?
+
+Open an issue with the app version, operating system, the relevant error text, and steps to reproduce the problem. Do not include tokens, private repository names, issue contents, or source code. For security issues, follow [SECURITY.md](../SECURITY.md) instead of posting details publicly.

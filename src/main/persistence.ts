@@ -154,6 +154,14 @@ export async function loadRememberedToken(): Promise<string | null> {
   try {
     const encrypted = await readFile(dataPath('github-token.enc'))
     const decrypted = await safeStorage.decryptStringAsync(encrypted)
+    if (decrypted.shouldReEncrypt) {
+      try {
+        const rotated = await safeStorage.encryptStringAsync(decrypted.result)
+        await writeAtomically(dataPath('github-token.enc'), rotated)
+      } catch {
+        // Keep using the recovered token for this session if rotation cannot be saved.
+      }
+    }
     return decrypted.result || null
   } catch {
     return null

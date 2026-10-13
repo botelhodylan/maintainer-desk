@@ -103,6 +103,17 @@ describe('encrypted local snapshot persistence', () => {
     })
   })
 
+  it('keeps a recovered remembered token available if key rotation cannot be saved', async () => {
+    const token = 'mock-github-token-for-tests'
+    await storeRememberedToken(token)
+    const original = await readFile(join(userDataPath, 'github-token.enc'), 'utf8')
+    storageMock.reEncrypt = true
+    storageMock.failEncryption = true
+
+    await expect(loadRememberedToken()).resolves.toBe(token)
+    await expect(readFile(join(userDataPath, 'github-token.enc'), 'utf8')).resolves.toBe(original)
+  })
+
   it('does not save or load a remembered token when secure storage is unavailable', async () => {
     storageMock.secureAvailable = false
 
