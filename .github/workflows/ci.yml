@@ -87,4 +87,3 @@ jobs:
 
       - name: Build installer
         run: pnpm ${{ matrix.script }}
-
