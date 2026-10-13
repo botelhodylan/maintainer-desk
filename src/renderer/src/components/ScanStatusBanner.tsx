@@ -1,4 +1,5 @@
 import { AlertTriangle, Clock3, LockKeyhole, WifiOff } from 'lucide-react'
+import { categoryLabels } from '../../../core/labels'
 import type { Finding, RememberedTokenIssue, SnapshotStorageStatus } from '../../../core/types'
 import { getScanFreshness } from '../utils/scanFreshness'
 
@@ -203,7 +204,7 @@ export default function ScanStatusBanner({
                   ? 'GitHub rate-limited some requests. Wait for the cooldown before scanning again.'
                   : 'GitHub rate-limited some requests. Reconnect after the cooldown to scan again.'
                 : hasLimitedEvidence
-                  ? 'Some workflow evidence could not be analyzed. Review the affected findings manually.'
+                  ? 'The scan reached a data limit. Review affected findings to see what may be missing.'
                   : 'Check each status finding for missing permissions or connectivity.'}
             </span>
           </span>
@@ -213,7 +214,7 @@ export default function ScanStatusBanner({
               type="button"
               onClick={() => onReview(firstIncompleteFinding)}
             >
-              Review checks
+              Review {categoryLabels[firstIncompleteFinding.category].toLowerCase()}
             </button>
           )}
         </div>

@@ -137,7 +137,7 @@ test('connects, selects one repository, scans, and inspects an evidence-backed f
   await expect(coverageStatus).toContainText('Wait for the cooldown')
   const partialScanAudit = await new AxeBuilder({ page }).analyze()
   expect(partialScanAudit.violations).toEqual([])
-  await coverageStatus.getByRole('button', { name: 'Review checks' }).click()
+  await coverageStatus.getByRole('button', { name: 'Review workflows' }).click()
   await expect(
     page.getByRole('heading', { name: 'GitHub rate-limited some workflow files' }),
   ).toBeVisible()

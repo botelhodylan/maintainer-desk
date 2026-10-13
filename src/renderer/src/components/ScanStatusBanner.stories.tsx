@@ -14,6 +14,31 @@ const rateLimitedFinding: Finding = {
   summary: 'GitHub applied a temporary rate limit while the scan was reading workflow files.',
   coverageIssue: 'rate-limited',
 }
+const issueExample = demoFindings.find((finding) => finding.category === 'issues')!
+const limitedIssueFinding: Finding = {
+  ...issueExample,
+  id: 'storybook-limited-issue-coverage',
+  repositoryId: repository.id,
+  repositoryName: `${repository.owner}/${repository.name}`,
+  title: 'Issue follow-up coverage is limited',
+  summary:
+    'The scan checks at most 20 open items and reads comments for up to 8 older issue threads. Other issues may also need a reply.',
+  observedAt: new Date().toISOString(),
+  sourceUrl: `${repository.htmlUrl}/issues`,
+  rationale:
+    'Issue thread reads are capped to keep scans bounded, so this area is marked incomplete.',
+  recommendedAction:
+    'Review older open issues on GitHub for conversations that may be missing from this queue.',
+  confidence: 'high',
+  coverageIssue: 'limited',
+  evidence: [
+    {
+      label: 'Issue follow-up coverage',
+      detail: 'The scan checks up to 20 open items and up to 8 older issue threads per repository.',
+      sourceUrl: `${repository.htmlUrl}/issues`,
+    },
+  ],
+}
 
 const meta = {
   title: 'Dashboard/Scan status',
@@ -44,6 +69,10 @@ export const OfflineLocalSnapshot: Story = {
 
 export const RateLimitedPartialScan: Story = {
   args: { findings: [rateLimitedFinding] },
+}
+
+export const LimitedIssueCoverage: Story = {
+  args: { findings: [limitedIssueFinding] },
 }
 
 export const SessionOnlyStorage: Story = {

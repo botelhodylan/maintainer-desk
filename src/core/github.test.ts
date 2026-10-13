@@ -425,6 +425,94 @@ describe('read-only repository scan', () => {
     expect(issues.listComments).not.toHaveBeenCalled()
   })
 
+  it('marks issue-thread limits incomplete after checking the bounded number of old threads', async () => {
+    const client = fakeClient()
+    const issues = client.rest.issues as unknown as {
+      listForRepo: ReturnType<typeof vi.fn>
+      listComments: ReturnType<typeof vi.fn>
+    }
+    issues.listForRepo.mockResolvedValue({
+      data: Array.from({ length: 9 }, (_, index) => ({
+        number: index + 30,
+        title: `Synthetic issue ${index + 1}`,
+        comments: 1,
+        html_url: `https://github.com/owner/sample/issues/${index + 30}`,
+        updated_at: '2026-10-01T00:00:00.000Z',
+      })),
+    })
+    issues.listComments.mockResolvedValue({
+      data: [
+        {
+          body: 'Synthetic comment body must stay out of findings',
+          updated_at: '2026-10-01T00:00:00.000Z',
+          user: { login: 'maintainer' },
+        },
+      ],
+    })
+
+    const findings = await scanRepository(
+      client,
+      repository,
+      'maintainer',
+      new Date('2026-10-12T00:00:00.000Z'),
+    )
+    const issueCoverage = findings.find((finding) => finding.id === '456-issues-limited')
+
+    expect(issueCoverage).toMatchObject({
+      category: 'issues',
+      coverageIssue: 'limited',
+      title: 'Issue follow-up coverage is limited',
+    })
+    expect(issues.listComments).toHaveBeenCalledTimes(8)
+    expect(JSON.stringify(issueCoverage)).not.toContain('Synthetic issue')
+    expect(JSON.stringify(issueCoverage)).not.toContain('Synthetic comment body')
+  })
+
+  it('marks unseen issue pages limited only when they could contain stale issues', async () => {
+    const client = fakeClient()
+    const issues = client.rest.issues as unknown as {
+      listForRepo: ReturnType<typeof vi.fn>
+      listComments: ReturnType<typeof vi.fn>
+    }
+    const page = (updatedAt: string) => ({
+      data: Array.from({ length: 20 }, (_, index) => ({
+        number: index + 1,
+        title: `Synthetic pull request ${index + 1}`,
+        comments: 0,
+        html_url: `https://github.com/owner/sample/pull/${index + 1}`,
+        updated_at: updatedAt,
+        pull_request: { url: `https://api.github.com/repos/owner/sample/pulls/${index + 1}` },
+      })),
+      headers: {
+        link: '<https://api.github.com/repos/owner/sample/issues?page=2>; rel="next", <https://api.github.com/repos/owner/sample/issues?page=4>; rel="last"',
+      },
+    })
+    issues.listForRepo.mockResolvedValue(page('2026-10-01T00:00:00.000Z'))
+
+    const stalePageFindings = await scanRepository(
+      client,
+      repository,
+      'maintainer',
+      new Date('2026-10-12T00:00:00.000Z'),
+    )
+    expect(stalePageFindings.some((finding) => finding.id === '456-issues-limited')).toBe(true)
+    expect(issues.listComments).not.toHaveBeenCalled()
+
+    const recentClient = fakeClient()
+    const recentIssues = recentClient.rest.issues as unknown as {
+      listForRepo: ReturnType<typeof vi.fn>
+    }
+    recentIssues.listForRepo.mockResolvedValue(page('2026-10-11T00:00:00.000Z'))
+
+    const recentPageFindings = await scanRepository(
+      recentClient,
+      repository,
+      'maintainer',
+      new Date('2026-10-12T00:00:00.000Z'),
+    )
+    expect(recentPageFindings.some((finding) => finding.id === '456-issues-limited')).toBe(false)
+  })
+
   it('marks a permission-limited scan area unavailable instead of healthy', async () => {
     const client = fakeClient()
     const actions = client.rest.actions as unknown as {
