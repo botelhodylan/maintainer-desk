@@ -12,6 +12,8 @@ Maintainer Desk ships from `main`. Changes move through a short-lived branch and
 
 Pull requests require the full CI matrix. Maintainer review is expected even though the solo-maintainer branch rule does not require a second approving account.
 
+Review Chromatic changes on the pull request before merging. `chromatic.config.json` limits automatic baseline acceptance to `main` so accepted visuals carry through the repository's squash-merge cycle; feature branches still require manual visual review.
+
 The repository temporarily holds TypeScript major updates in Dependabot because its current `typescript-eslint` parser does not support TypeScript 7. Remove the hold only after a compatible parser is selected and the complete CI matrix passes.
 
 The `main` branch requires pull requests, current results from all four checks, and resolved review conversations. Administrators follow the same rules; force pushes and branch deletion are disabled, and linear history is required. The repository accepts squash merges only and deletes merged branches automatically.
