@@ -34,7 +34,7 @@ Run the [1.0 acceptance test plan](V1_ACCEPTANCE_TEST_PLAN.md) for the private-r
 ## Release quality and adoption
 
 - [x] Complete unit, component, API-mock, Playwright, accessibility, and production-build checks for the current launch scope.
-- [ ] Run Chromatic visual checks in CI after configuring `CHROMATIC_PROJECT_TOKEN`; Storybook must still build without it.
+- [x] Run Chromatic visual checks in CI after configuring `CHROMATIC_PROJECT_TOKEN`; Storybook must still build without it.
 - [ ] Do a maintainer beta with the owner's public and private repositories and a small group of external maintainers; fix confusing or unsafe findings before stable release.
 - [ ] Test clean install, launch, upgrade/replacement, and uninstall on Windows, macOS, and Linux. Document any operating-system warning for unsigned installers.
 - [x] Provide setup, permissions, troubleshooting, contribution, vulnerability-reporting, Apache-2.0 license, and release-process documentation; review generated release notes before a stable announcement.
