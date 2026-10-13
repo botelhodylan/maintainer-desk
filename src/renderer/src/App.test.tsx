@@ -113,6 +113,91 @@ describe('Maintainer Desk workspace', () => {
     expect(screen.getByRole('checkbox', { name: /Remember me/ })).toBeEnabled()
   })
 
+  it.each([false, true])(
+    'remembers a GitHub token only when explicitly selected (%s)',
+    async (rememberMe) => {
+      const user = userEvent.setup()
+      const connect = vi.fn(async () => ({
+        ok: true as const,
+        account: { login: 'maintainer', avatarUrl: '' },
+        repositories: [privateRepository],
+      }))
+      const connectionApi: MaintainerDeskApi = { ...api, connect }
+      Object.defineProperty(window, 'maintainerDesk', {
+        configurable: true,
+        value: connectionApi,
+      })
+      render(<App />)
+
+      await user.click(await screen.findByRole('button', { name: /^Connect GitHub$/ }))
+      const rememberCheckbox = screen.getByRole('checkbox', { name: /Remember me/ })
+      expect(rememberCheckbox).not.toBeChecked()
+      if (rememberMe) await user.click(rememberCheckbox)
+      const token = `github_pat_${'x'.repeat(35)}`
+      await user.type(screen.getByLabelText('Personal access token'), token)
+      await user.click(screen.getByRole('button', { name: 'Connect and list repositories' }))
+
+      expect(connect).toHaveBeenCalledWith({ token, rememberMe })
+      expect(await screen.findByRole('dialog', { name: 'Choose repositories' })).toBeInTheDocument()
+    },
+  )
+
+  it('falls back to session-only connection when secure token storage fails', async () => {
+    const user = userEvent.setup()
+    const token = `github_pat_${'x'.repeat(35)}`
+    const connect = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: false as const,
+        error:
+          'GitHub verified the token, but secure storage became unavailable. Turn off Remember me and try again; the token was not saved.',
+      })
+      .mockResolvedValueOnce({
+        ok: true as const,
+        account: { login: 'maintainer', avatarUrl: '' },
+        repositories: [privateRepository],
+      })
+    const connectionApi: MaintainerDeskApi = { ...api, connect }
+    Object.defineProperty(window, 'maintainerDesk', {
+      configurable: true,
+      value: connectionApi,
+    })
+    render(<App />)
+
+    await user.click(await screen.findByRole('button', { name: /^Connect GitHub$/ }))
+    const rememberCheckbox = screen.getByRole('checkbox', { name: /Remember me/ })
+    await user.click(rememberCheckbox)
+    await user.type(screen.getByLabelText('Personal access token'), token)
+    await user.click(screen.getByRole('button', { name: 'Connect and list repositories' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(/the token was not saved/i)
+
+    await user.click(rememberCheckbox)
+    await user.type(screen.getByLabelText('Personal access token'), token)
+    await user.click(screen.getByRole('button', { name: 'Connect and list repositories' }))
+
+    expect(connect).toHaveBeenNthCalledWith(2, { token, rememberMe: false })
+    expect(await screen.findByRole('dialog', { name: 'Choose repositories' })).toBeInTheDocument()
+  })
+
+  it('disables Remember me when secure storage is not confirmed available', async () => {
+    const user = userEvent.setup()
+    const unavailableStorageApi: MaintainerDeskApi = {
+      ...api,
+      getState: vi.fn(async () => ({ ...demoState, canRemember: false })),
+    }
+    Object.defineProperty(window, 'maintainerDesk', {
+      configurable: true,
+      value: unavailableStorageApi,
+    })
+    render(<App />)
+
+    await user.click(await screen.findByRole('button', { name: /^Connect GitHub$/ }))
+    expect(screen.getByRole('checkbox', { name: /Remember me/ })).toBeDisabled()
+    expect(
+      screen.getByText(/Unavailable because secure credential storage could not be confirmed/i),
+    ).toBeInTheDocument()
+  })
+
   it('keeps stale and rate-limited scan coverage visible and opens the affected finding', async () => {
     const user = userEvent.setup()
     const state: AppState = {

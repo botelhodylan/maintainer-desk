@@ -22,7 +22,8 @@ Version 1.0 should deliver a dependable, private-by-default maintenance queue wi
 - [x] Ship two deterministic, reviewable PR fixes: a starter CONTRIBUTING guide and weekly Dependabot setup for detected supported manifests; reject stale previews or conflicting files without writing.
 - [x] Encrypt persisted local snapshots with OS-backed secure storage; keep new scans session-only when encryption is unavailable and visibly preserve any legacy plaintext cache until migration or deletion.
 - [ ] Verify selected-repository access, private-repository scans, missing permissions, and disconnect/cache deletion using a real GitHub test repository.
-- [ ] Verify session-only credentials, opt-in OS-backed “Remember me,” and failure behavior when the OS credential store is unavailable.
+- [x] Cover in automated user-flow tests: session-only by default, explicit Remember me, disabled Remember me when secure storage is unavailable, and session-only fallback after a storage failure.
+- [ ] Verify OS credential storage on real supported platforms, including an opt-in save, restart restore, explicit revocation, and failure/recovery behavior.
 - [x] Review the privacy and security documents against the actual data stored, permissions requested, and each API response retained.
 
 ## Release quality and adoption
