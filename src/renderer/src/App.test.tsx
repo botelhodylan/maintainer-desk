@@ -8,6 +8,7 @@ const demoState: AppState = {
   account: null,
   connected: false,
   rememberedToken: false,
+  rememberedTokenIssue: null,
   canRemember: true,
   snapshotStorage: 'secure',
   snapshot: { repositories: [], selectedRepositoryIds: [], findings: [], lastScanAt: null },
@@ -192,5 +193,50 @@ describe('Maintainer Desk workspace', () => {
     expect(await screen.findByText('New snapshot updates are session-only')).toBeInTheDocument()
     expect(screen.getByText(/Current changes stay in memory for this session/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Open Settings' })).toBeInTheDocument()
+  })
+
+  it('keeps offline data available and offers reconnection when GitHub cannot verify a saved token', async () => {
+    const user = userEvent.setup()
+    const state: AppState = {
+      ...demoState,
+      rememberedToken: true,
+      rememberedTokenIssue: 'needs-reconnect',
+      snapshot: {
+        repositories: [privateRepository],
+        selectedRepositoryIds: [privateRepository.id],
+        findings: [rateLimitedFinding],
+        lastScanAt: '2026-10-12T12:00:00.000Z',
+      },
+    }
+    Object.defineProperty(window, 'maintainerDesk', {
+      configurable: true,
+      value: { ...api, getState: vi.fn(async () => state) },
+    })
+    render(<App />)
+
+    expect(await screen.findByText('Reconnect to GitHub')).toBeInTheDocument()
+    expect(screen.getByText('Offline snapshot')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Reconnect GitHub' }))
+    expect(
+      screen.getByRole('dialog', { name: 'Connect with read-only access' }),
+    ).toBeInTheDocument()
+  })
+
+  it('opens Settings when the remembered token is locked by unavailable secure storage', async () => {
+    const user = userEvent.setup()
+    const state: AppState = {
+      ...demoState,
+      rememberedToken: true,
+      rememberedTokenIssue: 'secure-storage-unavailable',
+    }
+    Object.defineProperty(window, 'maintainerDesk', {
+      configurable: true,
+      value: { ...api, getState: vi.fn(async () => state) },
+    })
+    render(<App />)
+
+    expect(await screen.findByText('Your remembered GitHub token is locked')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Open Settings' }))
+    expect(screen.getByRole('heading', { name: 'Settings & privacy' })).toBeInTheDocument()
   })
 })

@@ -286,9 +286,11 @@ export default function App() {
           <span />
           {state.connected
             ? `Connected${state.account?.login ? ` · ${state.account.login}` : ''}`
-            : state.rememberedToken
-              ? 'Remembered session'
-              : 'Local demo'}
+            : state.rememberedTokenIssue
+              ? 'Reconnect required'
+              : state.rememberedToken
+                ? 'Remembered session'
+                : 'Local demo'}
         </span>
         <button
           className="button button--top-quiet"
@@ -518,6 +520,7 @@ export default function App() {
               findings={demo ? [] : findings}
               scanning={scanning}
               snapshotStorage={state.snapshotStorage}
+              rememberedTokenIssue={state.rememberedTokenIssue}
               onReconnect={() => setConnectOpen(true)}
               onScan={() => void handleScan()}
               onReview={reviewCoverageFinding}
@@ -738,9 +741,11 @@ function SettingsPage({
             <span />
             {state.connected
               ? 'Connected'
-              : state.rememberedToken
-                ? 'Remember me saved'
-                : 'Disconnected'}
+              : state.rememberedTokenIssue
+                ? 'Reconnect required'
+                : state.rememberedToken
+                  ? 'Remember me saved'
+                  : 'Disconnected'}
           </span>
         </div>
         <div className="settings-detail">
@@ -751,12 +756,18 @@ function SettingsPage({
             <strong>
               {state.account?.login
                 ? `Connected as @${state.account.login}`
-                : 'Personal access token'}
+                : state.rememberedTokenIssue
+                  ? 'Saved token needs attention'
+                  : 'Personal access token'}
             </strong>
             <p>
               {state.connected
                 ? 'Selected repositories can be scanned with the read-only token held in app memory.'
-                : 'A remembered token can restore your session using the OS credential store.'}
+                : state.rememberedTokenIssue
+                  ? state.rememberedTokenIssue === 'secure-storage-unavailable'
+                    ? 'Secure storage could not open the saved token. Unlock it and restart, or reconnect for this session; your local snapshot remains available.'
+                    : 'The saved token could not restore your session. Reconnect to replace it; your local snapshot remains available.'
+                  : 'A remembered token can restore your session using the OS credential store.'}
             </p>
           </div>
           {state.connected ? (

@@ -70,6 +70,12 @@ export const snapshotStorageStatusSchema = z.enum([
   'unreadable',
 ])
 export type SnapshotStorageStatus = z.infer<typeof snapshotStorageStatusSchema>
+export const rememberedTokenIssueSchema = z.enum([
+  'secure-storage-unavailable',
+  'unreadable',
+  'needs-reconnect',
+])
+export type RememberedTokenIssue = z.infer<typeof rememberedTokenIssueSchema>
 
 export type FindingFilter = 'all' | FindingCategory
 
@@ -91,6 +97,7 @@ export interface AppState {
   account: GitHubAccount | null
   connected: boolean
   rememberedToken: boolean
+  rememberedTokenIssue: RememberedTokenIssue | null
   canRemember: boolean
   snapshotStorage: SnapshotStorageStatus
   snapshot: LocalSnapshot

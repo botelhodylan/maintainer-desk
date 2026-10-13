@@ -1,5 +1,5 @@
 import { AlertTriangle, Clock3, LockKeyhole, WifiOff } from 'lucide-react'
-import type { Finding, SnapshotStorageStatus } from '../../../core/types'
+import type { Finding, RememberedTokenIssue, SnapshotStorageStatus } from '../../../core/types'
 import { getScanFreshness } from '../utils/scanFreshness'
 
 interface ScanStatusBannerProps {
@@ -9,6 +9,7 @@ interface ScanStatusBannerProps {
   findings: Finding[]
   scanning: boolean
   snapshotStorage: SnapshotStorageStatus
+  rememberedTokenIssue: RememberedTokenIssue | null
   onReconnect: () => void
   onScan: () => void
   onReview: (finding: Finding) => void
@@ -43,6 +44,24 @@ const storageMessages: Partial<
   },
 }
 
+const rememberedTokenMessages: Record<RememberedTokenIssue, { title: string; detail: string }> = {
+  'secure-storage-unavailable': {
+    title: 'Your remembered GitHub token is locked',
+    detail:
+      'Unlock your operating system’s credential store and restart to restore this token, or reconnect from Settings for this session. Your saved token and offline snapshot remain on this device.',
+  },
+  unreadable: {
+    title: 'Your remembered GitHub token could not be opened',
+    detail:
+      'Reconnect with an active token to replace it, or clear local data in Settings. Your offline snapshot remains available.',
+  },
+  'needs-reconnect': {
+    title: 'Reconnect to GitHub',
+    detail:
+      'Maintainer Desk could not verify the saved token. Check your network or reconnect with an active token; your offline snapshot remains available.',
+  },
+}
+
 function isOpen(finding: Finding): boolean {
   return finding.status !== 'dismissed' && finding.status !== 'resolved'
 }
@@ -58,6 +77,7 @@ export default function ScanStatusBanner({
   findings,
   scanning,
   snapshotStorage,
+  rememberedTokenIssue,
   onReconnect,
   onScan,
   onReview,
@@ -75,6 +95,7 @@ export default function ScanStatusBanner({
   )
   const firstIncompleteFinding = incompleteFindings[0]
   const storageMessage = storageMessages[snapshotStorage]
+  const tokenMessage = rememberedTokenIssue ? rememberedTokenMessages[rememberedTokenIssue] : null
 
   return (
     <>
@@ -94,6 +115,36 @@ export default function ScanStatusBanner({
           <button className="text-link" type="button" onClick={onOpenSettings}>
             Open Settings
           </button>
+        </div>
+      )}
+
+      {tokenMessage && (
+        <div
+          className="scan-storage-banner is-warning"
+          role="status"
+          aria-label="Remembered GitHub token status"
+        >
+          <span className="scan-storage-banner__icon" aria-hidden="true">
+            {rememberedTokenIssue === 'secure-storage-unavailable' ? (
+              <LockKeyhole size={15} />
+            ) : (
+              <AlertTriangle size={15} />
+            )}
+          </span>
+          <span className="scan-status-copy">
+            <strong>{tokenMessage.title}</strong>
+            <span>{tokenMessage.detail}</span>
+          </span>
+          {rememberedTokenIssue !== 'secure-storage-unavailable' && (
+            <button className="text-link" type="button" onClick={onReconnect}>
+              Reconnect GitHub
+            </button>
+          )}
+          {rememberedTokenIssue === 'secure-storage-unavailable' && (
+            <button className="text-link" type="button" onClick={onOpenSettings}>
+              Open Settings
+            </button>
+          )}
         </div>
       )}
 

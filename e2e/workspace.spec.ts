@@ -59,6 +59,7 @@ test.beforeEach(async ({ page }) => {
       account: { login: 'maintainer', avatarUrl: '' },
       connected: false,
       rememberedToken: false,
+      rememberedTokenIssue: null,
       canRemember: true,
       snapshotStorage: 'secure',
       snapshot: {

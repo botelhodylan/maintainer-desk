@@ -25,12 +25,14 @@ import {
   storeRememberedToken,
   writeSnapshot,
 } from './persistence'
+import { restoreRememberedSession } from './restoreSession'
 
 const MAX_SELECTED_REPOSITORIES = 25
 let mainWindow: BrowserWindow | null = null
 let activeToken: string | null = null
 let activeAccount: AppState['account'] = null
 let rememberedToken = false
+let rememberedTokenIssue: AppState['rememberedTokenIssue'] = null
 let snapshotStorage: AppState['snapshotStorage'] = 'session-only'
 let snapshot: LocalSnapshot = {
   repositories: [],
@@ -76,6 +78,11 @@ function safeGitHubError(error: unknown): string {
   if (status === 403)
     return 'GitHub denied access. Confirm the token’s selected repositories and read permissions.'
   if (status === 404) return 'GitHub could not find a repository available to this token.'
+  if (
+    error instanceof Error &&
+    error.message === 'OS secure storage is unavailable. The token was not saved.'
+  )
+    return 'GitHub verified the token, but secure storage became unavailable. Turn off Remember me and try again; the token was not saved.'
   return 'Could not connect to GitHub. Check the network and token, then try again.'
 }
 
@@ -152,6 +159,7 @@ function registerIpc(): void {
       account: activeAccount,
       connected: Boolean(activeToken),
       rememberedToken,
+      rememberedTokenIssue,
       canRemember,
       snapshotStorage,
       snapshot,
@@ -178,6 +186,7 @@ function registerIpc(): void {
         activeToken = token
         activeAccount = account
         rememberedToken = input.rememberMe
+        rememberedTokenIssue = null
         const availableIds = new Set(repositories.map((repository) => repository.id))
         const selectedRepositoryIds = snapshot.selectedRepositoryIds.filter((id) =>
           availableIds.has(id),
@@ -307,6 +316,7 @@ function registerIpc(): void {
     activeToken = null
     activeAccount = null
     rememberedToken = false
+    rememberedTokenIssue = null
     await forgetRememberedToken()
   })
 
@@ -317,6 +327,7 @@ function registerIpc(): void {
     activeToken = null
     activeAccount = null
     rememberedToken = false
+    rememberedTokenIssue = null
     snapshotStorage = (await getRememberMeAvailability()) ? 'secure' : 'session-only'
   })
 
@@ -327,12 +338,13 @@ app.whenReady().then(async () => {
   const storedSnapshot = await readSnapshot()
   snapshot = storedSnapshot.snapshot
   snapshotStorage = storedSnapshot.storageStatus
-  const token = await loadRememberedToken()
-  if (token) {
-    activeToken = token
-    rememberedToken = true
-    activeAccount = await getAccount(createGitHubClient(token))
-  }
+  const restoredSession = await restoreRememberedSession(await loadRememberedToken(), (token) =>
+    getAccount(createGitHubClient(token)),
+  )
+  activeToken = restoredSession.activeToken
+  activeAccount = restoredSession.activeAccount
+  rememberedToken = restoredSession.rememberedToken
+  rememberedTokenIssue = restoredSession.rememberedTokenIssue
   registerIpc()
   makeWindow()
   app.on('activate', () => {

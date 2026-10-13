@@ -21,6 +21,11 @@ export type SnapshotReadResult = {
   storageStatus: SnapshotStorageStatus
 }
 
+export type RememberedTokenReadResult = {
+  token: string | null
+  status: 'none' | 'ready' | 'locked' | 'unreadable'
+}
+
 function dataPath(name: string): string {
   return join(app.getPath('userData'), name)
 }
@@ -149,11 +154,20 @@ export async function storeRememberedToken(token: string): Promise<void> {
   await writeAtomically(dataPath('github-token.enc'), encrypted)
 }
 
-export async function loadRememberedToken(): Promise<string | null> {
-  if (!(await getRememberMeAvailability())) return null
+export async function loadRememberedToken(): Promise<RememberedTokenReadResult> {
+  let encrypted: Buffer
   try {
-    const encrypted = await readFile(dataPath('github-token.enc'))
+    encrypted = await readFile(dataPath('github-token.enc'))
+  } catch (error) {
+    if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT')
+      return { token: null, status: 'none' }
+    return { token: null, status: 'unreadable' }
+  }
+
+  if (!(await getRememberMeAvailability())) return { token: null, status: 'locked' }
+  try {
     const decrypted = await safeStorage.decryptStringAsync(encrypted)
+    if (!decrypted.result) return { token: null, status: 'unreadable' }
     if (decrypted.shouldReEncrypt) {
       try {
         const rotated = await safeStorage.encryptStringAsync(decrypted.result)
@@ -162,9 +176,9 @@ export async function loadRememberedToken(): Promise<string | null> {
         // Keep using the recovered token for this session if rotation cannot be saved.
       }
     }
-    return decrypted.result || null
+    return { token: decrypted.result, status: 'ready' }
   } catch {
-    return null
+    return { token: null, status: 'unreadable' }
   }
 }
 

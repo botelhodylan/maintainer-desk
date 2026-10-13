@@ -34,7 +34,11 @@ Maintainer Desk saves offline repository data and findings in the app's local da
 
 ## Remember me
 
-Remember me is available only when OS secure storage is available. If the option is disabled, you can still connect for the current session; Maintainer Desk will not save the token. If a remembered session does not load after restarting, restore access to the same OS credential store or reconnect with an active token.
+Remember me is available only when OS secure storage is available. If the option is disabled, you can still connect for the current session; Maintainer Desk will not save the token.
+
+- **Your remembered GitHub token is locked:** Unlock or restore access to the same operating system credential store, then restart Maintainer Desk. You can also reconnect from Settings for the current session. The saved token and offline snapshot remain on this device until you reconnect or clear local data.
+- **Your remembered GitHub token could not be opened:** Reconnect with an active token to replace it, or choose **Clear local data** in Settings to delete the saved token and snapshot.
+- **Reconnect to GitHub:** Maintainer Desk opened the saved token, but GitHub could not verify it. Check your network or reconnect with an active token. Your offline snapshot remains available.
 
 ## Creating a pull request
 

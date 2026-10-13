@@ -24,12 +24,15 @@ vi.mock('electron', () => ({
       if (storageMock.failEncryption) throw new Error('mock encryption failure')
       return Buffer.from(`encrypted:${Buffer.from(value, 'utf8').toString('base64')}`)
     },
-    decryptStringAsync: async (value: Buffer) => ({
-      result: Buffer.from(value.toString('utf8').replace(/^encrypted:/, ''), 'base64').toString(
-        'utf8',
-      ),
-      shouldReEncrypt: storageMock.reEncrypt,
-    }),
+    decryptStringAsync: async (value: Buffer) => {
+      const encoded = value.toString('utf8')
+      return {
+        result: encoded.startsWith('encrypted:')
+          ? Buffer.from(encoded.replace(/^encrypted:/, ''), 'base64').toString('utf8')
+          : '',
+        shouldReEncrypt: storageMock.reEncrypt,
+      }
+    },
   },
 }))
 
@@ -95,7 +98,7 @@ describe('encrypted local snapshot persistence', () => {
 
     const storedToken = await readFile(join(userDataPath, 'github-token.enc'), 'utf8')
     expect(storedToken).not.toContain(token)
-    await expect(loadRememberedToken()).resolves.toBe(token)
+    await expect(loadRememberedToken()).resolves.toEqual({ token, status: 'ready' })
 
     await forgetRememberedToken()
     await expect(readFile(join(userDataPath, 'github-token.enc'))).rejects.toMatchObject({
@@ -110,7 +113,7 @@ describe('encrypted local snapshot persistence', () => {
     storageMock.reEncrypt = true
     storageMock.failEncryption = true
 
-    await expect(loadRememberedToken()).resolves.toBe(token)
+    await expect(loadRememberedToken()).resolves.toEqual({ token, status: 'ready' })
     await expect(readFile(join(userDataPath, 'github-token.enc'), 'utf8')).resolves.toBe(original)
   })
 
@@ -120,10 +123,26 @@ describe('encrypted local snapshot persistence', () => {
     await expect(storeRememberedToken('mock-github-token-for-tests')).rejects.toThrow(
       'The token was not saved',
     )
-    await expect(loadRememberedToken()).resolves.toBeNull()
+    await expect(loadRememberedToken()).resolves.toEqual({ token: null, status: 'none' })
     await expect(readFile(join(userDataPath, 'github-token.enc'))).rejects.toMatchObject({
       code: 'ENOENT',
     })
+  })
+
+  it('preserves a remembered token and reports it locked when OS secure storage is unavailable', async () => {
+    await storeRememberedToken('mock-github-token-for-tests')
+    storageMock.secureAvailable = false
+
+    await expect(loadRememberedToken()).resolves.toEqual({ token: null, status: 'locked' })
+    await expect(readFile(join(userDataPath, 'github-token.enc'))).resolves.toBeDefined()
+  })
+
+  it('reports an unreadable remembered token without deleting it', async () => {
+    const encryptedTokenPath = join(userDataPath, 'github-token.enc')
+    await writeFile(encryptedTokenPath, 'corrupt-token-data', 'utf8')
+
+    await expect(loadRememberedToken()).resolves.toEqual({ token: null, status: 'unreadable' })
+    await expect(readFile(encryptedTokenPath, 'utf8')).resolves.toBe('corrupt-token-data')
   })
 
   it('writes only an OS-encrypted snapshot and reads it back', async () => {

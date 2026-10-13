@@ -25,6 +25,7 @@ const meta = {
     findings: [],
     scanning: false,
     snapshotStorage: 'secure',
+    rememberedTokenIssue: null,
     onReconnect: () => {},
     onScan: () => {},
     onReview: () => {},
@@ -51,4 +52,12 @@ export const SessionOnlyStorage: Story = {
 
 export const LegacyUnencryptedSnapshot: Story = {
   args: { connected: false, snapshotStorage: 'legacy-plaintext' },
+}
+
+export const RememberedTokenNeedsReconnect: Story = {
+  args: { connected: false, rememberedTokenIssue: 'needs-reconnect' },
+}
+
+export const RememberedTokenLocked: Story = {
+  args: { connected: false, rememberedTokenIssue: 'secure-storage-unavailable' },
 }
