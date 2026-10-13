@@ -198,6 +198,84 @@ describe('Maintainer Desk workspace', () => {
     ).toBeInTheDocument()
   })
 
+  it('disconnects from GitHub without deleting the local repository snapshot', async () => {
+    const user = userEvent.setup()
+    let state: AppState = {
+      ...demoState,
+      account: { login: 'maintainer', avatarUrl: '' },
+      connected: true,
+      snapshot: {
+        repositories: [privateRepository],
+        selectedRepositoryIds: [privateRepository.id],
+        findings: [rateLimitedFinding],
+        lastScanAt: '2026-10-12T12:00:00.000Z',
+      },
+    }
+    const liveApi: MaintainerDeskApi = {
+      ...api,
+      getState: vi.fn(async () => state),
+      disconnect: vi.fn(async () => {
+        state = { ...state, account: null, connected: false }
+      }),
+    }
+    Object.defineProperty(window, 'maintainerDesk', { configurable: true, value: liveApi })
+    render(<App />)
+
+    await user.click(await screen.findByRole('button', { name: 'Settings' }))
+    await user.click(screen.getByRole('button', { name: 'Disconnect' }))
+    expect(liveApi.disconnect).toHaveBeenCalledOnce()
+    expect(screen.getByText('Disconnected')).toBeInTheDocument()
+    expect(state.snapshot.repositories).toEqual([privateRepository])
+    expect(state.snapshot.findings).toEqual([rateLimitedFinding])
+
+    await user.click(screen.getByRole('button', { name: 'Action queue' }))
+    expect(await screen.findByText('Offline snapshot')).toBeInTheDocument()
+    expect(
+      screen.getByRole('heading', { name: 'GitHub rate-limited some workflow files' }),
+    ).toBeInTheDocument()
+  })
+
+  it('clears the snapshot and remembered token only after confirming deletion', async () => {
+    const user = userEvent.setup()
+    let state: AppState = {
+      ...demoState,
+      account: { login: 'maintainer', avatarUrl: '' },
+      connected: true,
+      rememberedToken: true,
+      snapshot: {
+        repositories: [privateRepository],
+        selectedRepositoryIds: [privateRepository.id],
+        findings: [rateLimitedFinding],
+        lastScanAt: '2026-10-12T12:00:00.000Z',
+      },
+    }
+    const clearLocalData = vi.fn(async () => {
+      state = { ...demoState }
+    })
+    const liveApi: MaintainerDeskApi = {
+      ...api,
+      getState: vi.fn(async () => state),
+      clearLocalData,
+    }
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    Object.defineProperty(window, 'maintainerDesk', { configurable: true, value: liveApi })
+    render(<App />)
+
+    await user.click(await screen.findByRole('button', { name: 'Settings' }))
+    const clearButton = screen.getByRole('button', { name: 'Clear local data' })
+    await user.click(clearButton)
+    expect(confirm).toHaveBeenCalledOnce()
+    expect(clearLocalData).not.toHaveBeenCalled()
+    expect(state.snapshot.repositories).toEqual([privateRepository])
+
+    confirm.mockReturnValue(true)
+    await user.click(clearButton)
+    expect(clearLocalData).toHaveBeenCalledOnce()
+    expect(state.snapshot.repositories).toEqual([])
+    expect(state.snapshot.findings).toEqual([])
+    expect(await screen.findByText('Sample workspace')).toBeInTheDocument()
+  })
+
   it('keeps stale and rate-limited scan coverage visible and opens the affected finding', async () => {
     const user = userEvent.setup()
     const state: AppState = {
