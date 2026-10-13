@@ -24,7 +24,7 @@ Maintainers often inspect Actions, Dependabot, checks, repository files, and iss
 | ------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
 | Workflows     | Failed recent runs plus static checks for mutable action references, write-all permissions, and risky pull_request_target patterns. |
 | Security      | Open Dependabot vulnerability alerts and GitHub code scanning security alerts, with GitHub-provided severity where available.       |
-| Dependencies  | Open Dependabot or Renovate update pull requests waiting for review.                                                                |
+| Dependencies  | Open Dependabot or Renovate update pull requests, plus an optional weekly Dependabot setup suggestion for detected manifests.       |
 | Documentation | Missing root README, CONTRIBUTING guide, or license file.                                                                           |
 | Code quality  | Failed GitHub check runs on the default branch.                                                                                     |
 | Issues        | Older open issues whose latest visible comment may be waiting for a maintainer response.                                            |

@@ -1,4 +1,10 @@
 import type { Finding, Repository } from '../../../core/types'
+import { createDependabotConfig, detectDependabotEcosystems } from '../../../core/dependabotConfig'
+
+const demoDependabotEcosystems = detectDependabotEcosystems([
+  'package.json',
+  '.github/workflows/ci.yml',
+])
 
 export const demoRepositories: Repository[] = [
   {
@@ -84,6 +90,34 @@ export const demoFindings: Finding[] = [
         filePath: '.github/workflows/ci.yml',
       },
     ],
+  },
+  {
+    id: 'demo-dependabot-config',
+    repositoryId: 'repo-101',
+    repositoryName: 'northstar/streamforge',
+    category: 'dependencies',
+    severity: 'low',
+    title: 'Enable automated dependency updates',
+    summary: 'Dependabot is not configured for the npm package and GitHub Actions workflows.',
+    observedAt: '2026-10-12T08:42:00.000Z',
+    sourceUrl: 'https://github.com/northstar/streamforge/security/dependabot',
+    rationale:
+      'Dependabot can propose dependency updates when a repository has a configuration for its package manifests and GitHub Actions.',
+    recommendedAction:
+      'Review the generated ecosystem list and weekly schedule, then open a pull request if they fit this repository.',
+    confidence: 'high',
+    evidence: demoDependabotEcosystems.map(({ packageEcosystem, filePath }) => ({
+      label: `${packageEcosystem} manifest`,
+      detail: `Detected ${filePath} in the repository root or GitHub workflow directory.`,
+      filePath,
+    })),
+    fixPreview: {
+      filePath: '.github/dependabot.yml',
+      before: '',
+      after: createDependabotConfig(demoDependabotEcosystems),
+      explanation:
+        'Adds weekly update checks for the detected ecosystems. GitHub will propose dependency pull requests; this change does not update or merge dependencies.',
+    },
   },
   {
     id: 'demo-issue-thread',

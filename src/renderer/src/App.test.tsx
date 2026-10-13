@@ -49,6 +49,25 @@ describe('Maintainer Desk workspace', () => {
     ).not.toBeInTheDocument()
   })
 
+  it('explains the weekly Dependabot preview without implying an automatic dependency change', async () => {
+    const user = userEvent.setup()
+    Object.defineProperty(window, 'maintainerDesk', { configurable: true, value: api })
+    render(<App />)
+    await user.click(await screen.findByRole('button', { name: 'Dependencies' }))
+    await user.click(screen.getByRole('button', { name: /Enable automated dependency updates/ }))
+    await user.click(screen.getByRole('button', { name: 'Review local fix' }))
+
+    expect(
+      screen.getByText(/GitHub to open weekly update pull requests for the listed ecosystems/),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(/does not change dependency files or merge updates/),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: /Continue to pull request/ }),
+    ).not.toBeInTheDocument()
+  })
+
   it('explains read-only permissions before accepting a GitHub token', async () => {
     const user = userEvent.setup()
     Object.defineProperty(window, 'maintainerDesk', { configurable: true, value: api })

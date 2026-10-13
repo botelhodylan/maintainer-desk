@@ -19,7 +19,7 @@ Version 1.0 should deliver a dependable, private-by-default maintenance queue wi
 
 - [x] Keep read scans separate from optional write authorization; show the local diff and ask before opening a PR.
 - [x] Never merge automatically or run repository-owned code.
-- [ ] Ship at least two deterministic, reviewable PR fixes that are safe for a broad set of repositories; reject stale previews or conflicting files without writing.
+- [x] Ship two deterministic, reviewable PR fixes: a starter CONTRIBUTING guide and weekly Dependabot setup for detected supported manifests; reject stale previews or conflicting files without writing.
 - [ ] Verify selected-repository access, private-repository scans, missing permissions, and disconnect/cache deletion using a real GitHub test repository.
 - [ ] Verify session-only credentials, opt-in OS-backed “Remember me,” and failure behavior when the OS credential store is unavailable.
 - [ ] Review the privacy and security documents against the actual data stored, permissions requested, and each API response retained.

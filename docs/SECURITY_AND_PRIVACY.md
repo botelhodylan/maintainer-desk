@@ -5,6 +5,7 @@
 - The desktop app contacts GitHub directly from the user's device.
 - No repository data, issue content, comments, or scan results are sent to a Maintainer Desk server.
 - Repository files are read only for local checks and are not retained as a source-code mirror.
+- Dependency update setup checks read names of supported root manifests and workflow files. It checks whether `.github/dependabot.yml` or `.github/dependabot.yaml` exists by listing `.github`; it never reads or retains those configuration contents.
 - GitHub Actions YAML is parsed locally as data. The scanner reviews at most 20 workflow files per repository and skips files larger than 256 KB; it never executes workflow code. Findings retain the rule and file path, not YAML contents.
 - Workflow files that exceed the analysis limits or cannot be read are reported as incomplete, never as secure.
 - Derived findings are stored locally and can be deleted from the app.

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createRemediationPullRequest, scanRepository, type GitHubClient } from './github'
+import { createDependabotConfig, detectDependabotEcosystems } from './dependabotConfig'
 import type { Repository } from './types'
 
 const repository: Repository = {
@@ -148,6 +149,7 @@ describe('read-only repository scan', () => {
             { name: '.github', type: 'dir' },
           ],
         })
+      if (path === '.github') return Promise.resolve({ data: [{ name: 'workflows', type: 'dir' }] })
       if (path === '.github/workflows')
         return Promise.resolve({ data: [{ name: 'ci.yml', type: 'file' }] })
       return Promise.resolve({
@@ -250,6 +252,99 @@ describe('read-only repository scan', () => {
     expect(unavailable?.title).toBe('Code scanning alerts could not be read')
   })
 
+  it('proposes weekly Dependabot updates for supported manifests and workflows', async () => {
+    const client = fakeClient()
+    const repos = client.rest.repos as unknown as { getContent: ReturnType<typeof vi.fn> }
+    const workflow = Buffer.from('name: CI\non: push\n').toString('base64')
+    repos.getContent.mockImplementation(({ path }: { path: string }) => {
+      if (path === '')
+        return Promise.resolve({
+          data: [
+            { name: 'README.md', type: 'file' },
+            { name: 'package.json', type: 'file' },
+            { name: 'Cargo.toml', type: 'file' },
+            { name: '.github', type: 'dir' },
+          ],
+        })
+      if (path === '.github/workflows')
+        return Promise.resolve({ data: [{ name: 'ci.yml', type: 'file' }] })
+      if (path === '.github/workflows/ci.yml')
+        return Promise.resolve({
+          data: { type: 'file', encoding: 'base64', content: workflow },
+        })
+      return Promise.reject(Object.assign(new Error('missing'), { status: 404 }))
+    })
+
+    const findings = await scanRepository(client, repository, 'maintainer')
+    const finding = findings.find((candidate) => candidate.id === '456-dependabot-config')
+
+    expect(finding).toMatchObject({
+      category: 'dependencies',
+      title: 'Enable automated dependency updates',
+      fixPreview: { filePath: '.github/dependabot.yml', before: '' },
+    })
+    expect(finding?.fixPreview?.after).toContain('package-ecosystem: "npm"')
+    expect(finding?.fixPreview?.after).toContain('package-ecosystem: "cargo"')
+    expect(finding?.fixPreview?.after).toContain('package-ecosystem: "github-actions"')
+    expect(finding?.evidence.map((item) => item.filePath)).toEqual([
+      'package.json',
+      'Cargo.toml',
+      '.github/workflows/ci.yml',
+    ])
+  })
+
+  it('does not suggest a second Dependabot file when a YAML config already exists', async () => {
+    const client = fakeClient()
+    const repos = client.rest.repos as unknown as { getContent: ReturnType<typeof vi.fn> }
+    repos.getContent.mockImplementation(({ path }: { path: string }) => {
+      if (path === '')
+        return Promise.resolve({
+          data: [
+            { name: 'package.json', type: 'file' },
+            { name: '.github', type: 'dir' },
+          ],
+        })
+      if (path === '.github')
+        return Promise.resolve({ data: [{ name: 'dependabot.yaml', type: 'file' }] })
+      return Promise.reject(Object.assign(new Error('missing'), { status: 404 }))
+    })
+
+    const findings = await scanRepository(client, repository, 'maintainer')
+
+    expect(findings.some((finding) => finding.id === '456-dependabot-config')).toBe(false)
+    expect(repos.getContent).not.toHaveBeenCalledWith(
+      expect.objectContaining({ path: '.github/dependabot.yaml' }),
+    )
+  })
+
+  it('marks Dependabot setup unknown when the GitHub directory cannot be read', async () => {
+    const client = fakeClient()
+    const repos = client.rest.repos as unknown as { getContent: ReturnType<typeof vi.fn> }
+    repos.getContent.mockImplementation(({ path }: { path: string }) => {
+      if (path === '')
+        return Promise.resolve({
+          data: [
+            { name: 'package.json', type: 'file' },
+            { name: '.github', type: 'dir' },
+          ],
+        })
+      if (path === '.github')
+        return Promise.reject(Object.assign(new Error('forbidden'), { status: 403 }))
+      return Promise.reject(Object.assign(new Error('missing'), { status: 404 }))
+    })
+
+    const findings = await scanRepository(client, repository, 'maintainer')
+
+    expect(findings.some((finding) => finding.id === '456-dependabot-config')).toBe(false)
+    expect(findings).toContainEqual(
+      expect.objectContaining({
+        id: '456-dependabot-config-unavailable',
+        title: 'Dependabot setup could not be checked',
+        severity: 'info',
+      }),
+    )
+  })
+
   it('marks workflow analysis unavailable when Contents access is denied', async () => {
     const client = fakeClient()
     const repos = client.rest.repos as unknown as {
@@ -292,6 +387,32 @@ describe('reviewed pull request creation', () => {
       explanation: 'Starter',
     },
   }
+  const dependabotPaths = ['package.json', '.github/workflows/ci.yml']
+  const dependabotEcosystems = detectDependabotEcosystems(dependabotPaths)
+  const dependabotFinding = {
+    id: `${repository.id}-dependabot-config`,
+    repositoryId: repository.id,
+    repositoryName: 'owner/sample',
+    category: 'dependencies' as const,
+    severity: 'low' as const,
+    title: 'Enable automated dependency updates',
+    summary: 'No Dependabot config was found.',
+    observedAt: '2026-10-12T00:00:00.000Z',
+    rationale: 'Dependabot is not configured.',
+    recommendedAction: 'Review the config.',
+    confidence: 'high' as const,
+    evidence: dependabotEcosystems.map(({ packageEcosystem, filePath }) => ({
+      label: `${packageEcosystem} manifest`,
+      detail: `Detected ${filePath}.`,
+      filePath,
+    })),
+    fixPreview: {
+      filePath: '.github/dependabot.yml',
+      before: '',
+      after: createDependabotConfig(dependabotEcosystems),
+      explanation: 'Adds a weekly Dependabot schedule.',
+    },
+  }
 
   it('creates a new branch and opens a PR for the exact preview file', async () => {
     const client = fakeClient()
@@ -316,6 +437,10 @@ describe('reviewed pull request creation', () => {
 
   it('refuses to overwrite a file that appeared since the preview', async () => {
     const client = fakeClient()
+    const repos = client.rest.repos as unknown as { getContent: ReturnType<typeof vi.fn> }
+    repos.getContent.mockResolvedValueOnce({
+      data: [{ name: 'CONTRIBUTING.md', type: 'file' }],
+    })
     const result = await createRemediationPullRequest(client, repository, fixFinding)
     expect(result).toEqual({
       ok: false,
@@ -323,6 +448,93 @@ describe('reviewed pull request creation', () => {
     })
     expect(
       (client.rest.git as unknown as { createRef: ReturnType<typeof vi.fn> }).createRef,
+    ).not.toHaveBeenCalled()
+  })
+
+  it('creates a reviewed Dependabot configuration PR for the exact generated preview', async () => {
+    const client = fakeClient()
+    const repos = client.rest.repos as unknown as {
+      getContent: ReturnType<typeof vi.fn>
+      createOrUpdateFileContents: ReturnType<typeof vi.fn>
+    }
+    repos.getContent.mockResolvedValueOnce({ data: [{ name: 'workflows', type: 'dir' }] })
+    repos.createOrUpdateFileContents = vi.fn().mockResolvedValue({})
+
+    const result = await createRemediationPullRequest(client, repository, dependabotFinding)
+
+    expect(result).toMatchObject({
+      ok: true,
+      branch: expect.stringMatching(/^maintainer-desk\/configure-dependabot-/),
+    })
+    expect(repos.getContent).toHaveBeenCalledWith(
+      expect.objectContaining({ path: '.github', ref: 'main' }),
+    )
+    expect(repos.createOrUpdateFileContents).toHaveBeenCalledWith(
+      expect.objectContaining({
+        path: '.github/dependabot.yml',
+        message: 'chore: configure weekly Dependabot updates',
+        content: Buffer.from(dependabotFinding.fixPreview.after).toString('base64'),
+      }),
+    )
+    expect(
+      (client.rest.pulls as unknown as { create: ReturnType<typeof vi.fn> }).create,
+    ).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: 'chore: enable weekly Dependabot updates',
+        body: expect.stringContaining('npm, github-actions'),
+      }),
+    )
+  })
+
+  it('rejects a stale Dependabot preview if either supported config filename now exists', async () => {
+    const client = fakeClient()
+    const repos = client.rest.repos as unknown as { getContent: ReturnType<typeof vi.fn> }
+    repos.getContent.mockResolvedValueOnce({
+      data: [{ name: 'dependabot.yml', type: 'file' }],
+    })
+
+    const result = await createRemediationPullRequest(client, repository, dependabotFinding)
+
+    expect(result).toEqual({
+      ok: false,
+      error: '.github/dependabot.yml now exists. Scan again before creating a pull request.',
+    })
+    expect(
+      (client.rest.git as unknown as { createRef: ReturnType<typeof vi.fn> }).createRef,
+    ).not.toHaveBeenCalled()
+  })
+
+  it('does not create a branch when it cannot confirm the Dependabot target is missing', async () => {
+    const client = fakeClient()
+    const repos = client.rest.repos as unknown as { getContent: ReturnType<typeof vi.fn> }
+    repos.getContent.mockRejectedValueOnce(Object.assign(new Error('forbidden'), { status: 403 }))
+
+    const result = await createRemediationPullRequest(client, repository, dependabotFinding)
+
+    expect(result).toEqual({
+      ok: false,
+      error: 'Could not confirm that the target file is still missing.',
+    })
+    expect(
+      (client.rest.git as unknown as { createRef: ReturnType<typeof vi.fn> }).createRef,
+    ).not.toHaveBeenCalled()
+  })
+
+  it('rejects a modified Dependabot preview before making any GitHub request', async () => {
+    const client = fakeClient()
+    const modifiedFinding = {
+      ...dependabotFinding,
+      fixPreview: {
+        ...dependabotFinding.fixPreview,
+        after: dependabotFinding.fixPreview.after + 'unsafe: true\n',
+      },
+    }
+
+    const result = await createRemediationPullRequest(client, repository, modifiedFinding)
+
+    expect(result.ok).toBe(false)
+    expect(
+      (client.rest.repos as unknown as { getContent: ReturnType<typeof vi.fn> }).getContent,
     ).not.toHaveBeenCalled()
   })
 })

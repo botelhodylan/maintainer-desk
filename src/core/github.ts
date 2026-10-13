@@ -1,6 +1,7 @@
 import { Octokit } from '@octokit/rest'
 import { randomUUID } from 'node:crypto'
 import type { Finding, GitHubAccount, PullRequestResult, Repository } from './types'
+import { createDependabotConfig, detectDependabotEcosystems } from './dependabotConfig'
 import { auditWorkflowYaml } from './workflowAudit'
 
 const API_VERSION = '2022-11-28'
@@ -273,11 +274,10 @@ export async function scanRepository(
   const observedAt = now.toISOString()
 
   if (contentsResult.value && Array.isArray(contentsResult.value.data)) {
-    const files = new Set(
-      contentsResult.value.data.flatMap((item) =>
-        item.type === 'file' ? [item.name.toLowerCase()] : [],
-      ),
-    )
+    const rootFilePaths = contentsResult.value.data
+      .filter((item) => item.type === 'file')
+      .map((item) => item.name)
+    const files = new Set(rootFilePaths.map((filePath) => filePath.toLowerCase()))
     const documentationChecks: Array<{ filenames: string[]; title: string; description: string }> =
       [
         {
@@ -369,16 +369,24 @@ export async function scanRepository(
     contentsResult.value.data.some(
       (item) => item.type === 'dir' && item.name.toLowerCase() === '.github',
     )
+  const [githubDirectory, workflowDirectory] = hasGithubDirectory
+    ? await Promise.all([
+        safely(() =>
+          client.rest.repos.getContent({ owner, repo: name, path: '.github', ref: defaultBranch }),
+        ),
+        safely(() =>
+          client.rest.repos.getContent({
+            owner,
+            repo: name,
+            path: '.github/workflows',
+            ref: defaultBranch,
+          }),
+        ),
+      ])
+    : [undefined, undefined]
+  let workflowFilePaths: string[] = []
   if (hasGithubDirectory) {
-    const workflowDirectory = await safely(() =>
-      client.rest.repos.getContent({
-        owner,
-        repo: name,
-        path: '.github/workflows',
-        ref: defaultBranch,
-      }),
-    )
-    if (workflowDirectory.value && Array.isArray(workflowDirectory.value.data)) {
+    if (workflowDirectory?.value && Array.isArray(workflowDirectory.value.data)) {
       const workflowFiles = workflowDirectory.value.data
         .filter(
           (item) =>
@@ -388,6 +396,7 @@ export async function scanRepository(
             /\.(?:yml|yaml)$/i.test(item.name),
         )
         .sort((left, right) => left.name.localeCompare(right.name))
+      workflowFilePaths = workflowFiles.map((file) => '.github/workflows/' + file.name)
       const filesToScan = workflowFiles.slice(0, MAX_WORKFLOW_FILES)
       const fileResults = await Promise.all(
         filesToScan.map(async (file) => {
@@ -459,8 +468,8 @@ export async function scanRepository(
         )
       }
     } else if (
-      workflowDirectory.value ||
-      (workflowDirectory.failed && workflowDirectory.status !== 404)
+      workflowDirectory?.value ||
+      (workflowDirectory?.failed && workflowDirectory.status !== 404)
     ) {
       findings.push(
         workflowAuditUnavailableFinding(
@@ -472,6 +481,73 @@ export async function scanRepository(
           observedAt,
         ),
       )
+    }
+  }
+
+  if (contentsResult.value && Array.isArray(contentsResult.value.data)) {
+    const dependencyEcosystems = detectDependabotEcosystems([
+      ...contentsResult.value.data.filter((item) => item.type === 'file').map((item) => item.name),
+      ...workflowFilePaths,
+    ])
+    if (dependencyEcosystems.length > 0) {
+      const dependabotConfigExists =
+        githubDirectory?.value &&
+        Array.isArray(githubDirectory.value.data) &&
+        githubDirectory.value.data.some((item) =>
+          ['dependabot.yml', 'dependabot.yaml'].includes(item.name.toLowerCase()),
+        )
+      const dependabotConfigIsMissing =
+        !hasGithubDirectory ||
+        (githubDirectory?.value &&
+          Array.isArray(githubDirectory.value.data) &&
+          !dependabotConfigExists) ||
+        (githubDirectory?.failed && githubDirectory.status === 404)
+
+      if (dependabotConfigIsMissing) {
+        const after = createDependabotConfig(dependencyEcosystems)
+        findings.push({
+          id: `${id}-dependabot-config`,
+          repositoryId: id,
+          repositoryName: `${owner}/${name}`,
+          category: 'dependencies',
+          severity: 'low',
+          title: 'Enable automated dependency updates',
+          summary: `No Dependabot config was found for ${dependencyEcosystems.length} detected package ecosystem${dependencyEcosystems.length === 1 ? '' : 's'}.`,
+          observedAt,
+          sourceUrl: `${htmlUrl}/security/dependabot`,
+          rationale:
+            'Dependabot can propose dependency updates when a repository has a configuration for its package manifests and GitHub Actions.',
+          recommendedAction:
+            'Review the generated ecosystem list and weekly schedule, then open a pull request if they fit this repository.',
+          confidence: 'high',
+          evidence: dependencyEcosystems.map(({ packageEcosystem, filePath }) => ({
+            label: `${packageEcosystem} manifest`,
+            detail: `Detected ${filePath} in the repository root or GitHub workflow directory.`,
+            filePath,
+          })),
+          fixPreview: {
+            filePath: '.github/dependabot.yml',
+            before: '',
+            after,
+            explanation:
+              'Adds weekly update checks for the detected ecosystems. GitHub will propose dependency pull requests; this change does not update or merge dependencies.',
+          },
+        })
+      } else if (!dependabotConfigExists) {
+        const unavailable = unavailableFinding(
+          repo,
+          'dependencies',
+          'Dependabot configuration could not be checked, so setup status is unknown.',
+        )
+        findings.push({
+          ...unavailable,
+          id: `${id}-dependabot-config-unavailable`,
+          title: 'Dependabot setup could not be checked',
+          sourceUrl: `${htmlUrl}/tree/${encodeURIComponent(defaultBranch)}/.github`,
+          recommendedAction:
+            'Check Contents read access and connectivity for this repository, then scan again.',
+        })
+      }
     }
   }
 
@@ -800,27 +876,89 @@ export async function createRemediationPullRequest(
   finding: Finding,
 ): Promise<PullRequestResult> {
   const preview = finding.fixPreview
-  if (
-    !preview ||
-    preview.filePath !== 'CONTRIBUTING.md' ||
-    preview.before !== '' ||
-    preview.after !== CONTRIBUTING_STARTER
-  ) {
+  const ecosystems = detectDependabotEcosystems(
+    finding.evidence.flatMap((evidence) => (evidence.filePath ? [evidence.filePath] : [])),
+  )
+  const isContributingFix =
+    finding.category === 'documentation' &&
+    preview?.filePath === 'CONTRIBUTING.md' &&
+    preview.before === '' &&
+    preview.after === CONTRIBUTING_STARTER
+  const isDependabotFix =
+    finding.id === `${repo.id}-dependabot-config` &&
+    finding.category === 'dependencies' &&
+    finding.title === 'Enable automated dependency updates' &&
+    preview?.filePath === '.github/dependabot.yml' &&
+    preview.before === '' &&
+    ecosystems.length > 0 &&
+    preview.after === createDependabotConfig(ecosystems)
+
+  if (!preview || (!isContributingFix && !isDependabotFix)) {
     return { ok: false, error: 'This finding does not contain a supported safe starter fix.' }
   }
+
+  const plan = isContributingFix
+    ? {
+        branchPrefix: 'add-contributing',
+        commitMessage: 'docs: add a starter contribution guide',
+        pullRequestTitle: 'docs: add a starter CONTRIBUTING.md',
+        conflictDirectory: '',
+        conflictFileNames: ['CONTRIBUTING.md'],
+        pullRequestBody: [
+          '## Summary',
+          '',
+          'Adds a starter CONTRIBUTING.md suggested by Maintainer Desk.',
+          '',
+          '## Before merging',
+          '',
+          '- Review the setup and test instructions against this repository.',
+          '- Replace generic steps with verified project-specific commands.',
+          '- Edit or close this pull request if the guide does not fit.',
+          '',
+          'Created only after a maintainer reviewed the local preview and confirmed this action.',
+        ],
+      }
+    : {
+        branchPrefix: 'configure-dependabot',
+        commitMessage: 'chore: configure weekly Dependabot updates',
+        pullRequestTitle: 'chore: enable weekly Dependabot updates',
+        conflictDirectory: '.github',
+        conflictFileNames: ['dependabot.yaml', 'dependabot.yml'],
+        pullRequestBody: [
+          '## Summary',
+          '',
+          `Adds a reviewed weekly Dependabot configuration for: ${ecosystems.map(({ packageEcosystem }) => packageEcosystem).join(', ')}.`,
+          '',
+          '## Before merging',
+          '',
+          '- Review the detected package ecosystems and weekly schedule.',
+          '- GitHub may open dependency update pull requests after this configuration is merged.',
+          '- Maintainer Desk does not update dependencies or merge those pull requests.',
+          '',
+          'Created only after a maintainer reviewed the local preview and confirmed this action.',
+        ],
+      }
   const { owner, name } = repo
   let branch: string | null = null
+
   try {
-    const existing = await client.rest.repos.getContent({
+    const directoryContents = await client.rest.repos.getContent({
       owner,
       repo: name,
-      path: preview.filePath,
+      path: plan.conflictDirectory,
       ref: repo.defaultBranch,
     })
-    if (existing.data)
+    const directoryData: unknown = directoryContents.data
+    if (!Array.isArray(directoryData))
+      return { ok: false, error: 'Could not confirm that the target file is still missing.' }
+    const directoryEntries = directoryData as Array<{ name: string }>
+    const existingName = plan.conflictFileNames.find((fileName) =>
+      directoryEntries.some((item) => item.name.toLowerCase() === fileName.toLowerCase()),
+    )
+    if (existingName)
       return {
         ok: false,
-        error: 'CONTRIBUTING.md now exists. Scan again before creating a pull request.',
+        error: `${plan.conflictDirectory ? `${plan.conflictDirectory}/` : ''}${existingName} now exists. Scan again before creating a pull request.`,
       }
   } catch (error) {
     if (!(
@@ -839,7 +977,7 @@ export async function createRemediationPullRequest(
       repo: name,
       ref: `heads/${repo.defaultBranch}`,
     })
-    branch = `maintainer-desk/add-contributing-${randomUUID().slice(0, 8)}`
+    branch = `maintainer-desk/${plan.branchPrefix}-${randomUUID().slice(0, 8)}`
     await client.rest.git.createRef({
       owner,
       repo: name,
@@ -851,28 +989,16 @@ export async function createRemediationPullRequest(
       repo: name,
       path: preview.filePath,
       branch,
-      message: 'docs: add a starter contribution guide',
+      message: plan.commitMessage,
       content: Buffer.from(preview.after, 'utf8').toString('base64'),
     })
     const pullRequest = await client.rest.pulls.create({
       owner,
       repo: name,
-      title: `docs: add a starter ${preview.filePath}`,
+      title: plan.pullRequestTitle,
       head: branch,
       base: repo.defaultBranch,
-      body: [
-        '## Summary',
-        '',
-        `Adds a starter ${preview.filePath} suggested by Maintainer Desk.`,
-        '',
-        '## Before merging',
-        '',
-        '- Review the setup and test instructions against this repository.',
-        '- Replace generic steps with verified project-specific commands.',
-        '- Edit or close this pull request if the guide does not fit.',
-        '',
-        'Created only after a maintainer reviewed the local preview and confirmed this action.',
-      ].join('\n'),
+      body: plan.pullRequestBody.join('\n'),
     })
     return { ok: true, url: pullRequest.data.html_url, branch }
   } catch (error) {
