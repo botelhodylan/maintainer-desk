@@ -27,7 +27,7 @@ describe('release tag validation', () => {
     ).toContain('Tag v1.0.1 does not match package.json version v1.0.0.')
   })
 
-  it.each(['1.0', '1.0.0-beta.01', 'v1.0.0', 'not-a-version'])(
+  it.each(['1.0', '1.0.0-beta.01', '1.0.0+build..1', 'v1.0.0', 'not-a-version'])(
     'rejects invalid package.json SemVer %s even when the tag matches it',
     (packageVersion) => {
       expect(
@@ -40,6 +40,17 @@ describe('release tag validation', () => {
       ).toContain(`package.json version "${packageVersion}" must be valid SemVer.`)
     },
   )
+
+  it('accepts valid build metadata without importing project dependencies', () => {
+    expect(
+      getReleaseValidationErrors({
+        tagName: 'v1.0.0+build.01',
+        packageVersion: '1.0.0+build.01',
+        tagObjectType: 'tag',
+        reachableFromMain: true,
+      }),
+    ).toEqual([])
+  })
 
   it('rejects lightweight tags', () => {
     expect(
