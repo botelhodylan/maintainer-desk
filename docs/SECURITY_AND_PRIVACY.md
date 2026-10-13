@@ -1,0 +1,37 @@
+# Security and privacy
+
+## Data flow
+
+- The desktop app contacts GitHub directly from the user's device.
+- No repository data, issue content, comments, or scan results are sent to a Maintainer Desk server.
+- Repository files are read only for local checks and are not retained as a source-code mirror.
+- Derived findings are stored locally and can be deleted from the app.
+- No product analytics or telemetry is collected by default.
+
+## GitHub access
+
+- Begin with selected repositories and read-only permissions.
+- Use read-only API access for repository metadata, workflow/check status, Dependabot alerts, dependency update pull requests, issues, and comments.
+- The fine-grained read token needs Metadata, Contents, Actions, Checks, Issues, Pull requests, and Dependabot alerts set to read access for only the repositories you select.
+- Treat missing permissions and inaccessible data as “Unavailable,” never “Passed.”
+- Ask for additional write access only when the user enables pull-request creation.
+- Pull request creation uses a separate one-time token with Contents and Pull requests write access for the selected repository; Maintainer Desk does not remember it.
+- Pin and review any third-party GitHub Actions used in CI.
+
+## Credential handling
+
+- Do not persist credentials unless the user enables “Remember me.”
+- Use operating-system-backed secure storage for saved credentials.
+- Keep secrets in the Electron main process; never expose them to renderer JavaScript, logs, crash reports, or URLs.
+- Provide a disconnect and local-data deletion control.
+
+## Safe analysis
+
+- Never execute repository scripts, workflows, or build commands automatically.
+- Parse repository files as data and use explicit safe parsers.
+- Do not send private code to third-party scanners or AI providers.
+- Require a local diff review and an explicit confirmation before creating a GitHub branch or pull request.
+
+## Reporting vulnerabilities
+
+Until a public security contact is configured, report vulnerabilities privately to the repository owner. Do not post sensitive exploit details in public issues.

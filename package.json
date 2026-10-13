@@ -1,0 +1,99 @@
+{
+  "name": "maintainer-desk",
+  "productName": "Maintainer Desk",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A local-first GitHub maintenance cockpit for independent maintainers.",
+  "author": "Maintainer Desk contributors",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./out/main/index.js",
+  "packageManager": "pnpm@11.25.0",
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build:app": "electron-vite build",
+    "build": "pnpm format:check && pnpm typecheck && pnpm lint && pnpm test && pnpm build-storybook && pnpm build:app",
+    "preview": "electron-vite preview",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "format": "prettier --write \"src/**/*.{ts,tsx,css,html}\" \".storybook/**/*.{ts,tsx}\" \"e2e/**/*.ts\" \"*.ts\" \"*.json\" \"*.md\" \"docs/**/*.md\" \".github/**/*.yml\"",
+    "format:check": "prettier --check \"src/**/*.{ts,tsx,css,html}\" \".storybook/**/*.{ts,tsx}\" \"e2e/**/*.ts\" \"*.ts\" \"*.json\" \"*.md\" \"docs/**/*.md\" \".github/**/*.yml\"",
+    "storybook:chromatic": "chromatic",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "storybook": "storybook dev -p 6006",
+    "build-storybook": "storybook build",
+    "test:e2e": "playwright test",
+    "package:win": "pnpm build:app && electron-builder --win nsis",
+    "package:mac": "pnpm build:app && electron-builder --mac dmg",
+    "package:linux": "pnpm build:app && electron-builder --linux AppImage"
+  },
+  "build": {
+    "appId": "dev.maintainerdesk.desktop",
+    "productName": "Maintainer Desk",
+    "directories": {
+      "output": "release"
+    },
+    "win": {
+      "icon": "resources/icon.ico",
+      "target": [
+        "nsis"
+      ]
+    },
+    "mac": {
+      "icon": "resources/icon.icns",
+      "target": [
+        "dmg"
+      ]
+    },
+    "linux": {
+      "icon": "resources/icon.png",
+      "target": [
+        "AppImage"
+      ]
+    },
+    "files": [
+      "out/**/*",
+      "package.json"
+    ]
+  },
+  "dependencies": {
+    "@fontsource-variable/inter": "^5.3.0",
+    "@fontsource-variable/jetbrains-mono": "^5.3.0",
+    "@octokit/rest": "^22.0.1",
+    "lucide-react": "^1.55.0",
+    "react": "^19.3.0",
+    "react-dom": "^19.3.0",
+    "yaml": "^2.9.1",
+    "zod": "^4.6.6"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "^4.13.0",
+    "@eslint/js": "^10.0.1",
+    "@playwright/test": "^1.64.0",
+    "@storybook/addon-a11y": "^10.6.1",
+    "@storybook/react-vite": "^10.6.1",
+    "@testing-library/jest-dom": "^7.0.1",
+    "@testing-library/react": "^16.3.3",
+    "@testing-library/user-event": "^14.6.7",
+    "@types/node": "^26.6.5",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.1.2",
+    "chromatic": "^18.12.0",
+    "electron": "^44.7.0",
+    "electron-builder": "^26.15.3",
+    "electron-vite": "^5.0.0",
+    "eslint": "^10.12.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "eslint-plugin-react-refresh": "^0.5.7",
+    "globals": "^17.13.0",
+    "jsdom": "^30.1.2",
+    "prettier": "^3.9.10",
+    "storybook": "^10.6.1",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.71.1",
+    "vite": "^8.3.4",
+    "vitest": "^5.0.3"
+  }
+}

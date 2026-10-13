@@ -1,0 +1,628 @@
+import { Octokit } from '@octokit/rest'
+import { randomUUID } from 'node:crypto'
+import type { Finding, GitHubAccount, PullRequestResult, Repository } from './types'
+
+const API_VERSION = '2022-11-28'
+const MAX_REPOSITORIES = 500
+const MAX_OPEN_ISSUES = 20
+const MAX_ISSUE_THREADS_TO_READ = 8
+const THREE_DAYS = 3 * 24 * 60 * 60 * 1000
+const CONTRIBUTING_STARTER =
+  '# Contributing\n\n## Set up the project\n\n1. Install the documented prerequisites.\n2. Install dependencies with the project package manager.\n3. Run the documented checks before opening a pull request.\n\n## Before submitting\n\n- Describe the change and how you verified it.\n- Link related issues when possible.\n'
+
+export interface GitHubClient {
+  rest: Octokit['rest']
+  paginate: Octokit['paginate']
+}
+
+export function createGitHubClient(token: string): GitHubClient {
+  return new Octokit({
+    auth: token,
+    userAgent: 'Repo-Doctor/0.1.0',
+    request: { headers: { 'X-GitHub-Api-Version': API_VERSION } },
+  })
+}
+
+export async function getAccount(client: GitHubClient): Promise<GitHubAccount | null> {
+  try {
+    const { data } = await client.rest.users.getAuthenticated()
+    return { login: data.login, avatarUrl: data.avatar_url }
+  } catch {
+    // Account metadata is helpful for the UI, but repository access does not depend on it.
+    return null
+  }
+}
+
+export async function listRepositories(client: GitHubClient): Promise<Repository[]> {
+  const repositories: Repository[] = []
+  for (let page = 1; page <= MAX_REPOSITORIES / 100; page += 1) {
+    const { data } = await client.rest.repos.listForAuthenticatedUser({
+      per_page: 100,
+      page,
+      sort: 'updated',
+      direction: 'desc',
+      affiliation: 'owner,collaborator,organization_member',
+    })
+    repositories.push(
+      ...data.map((repo) => ({
+        id: String(repo.id),
+        name: repo.name,
+        owner: repo.owner.login,
+        description: repo.description,
+        private: repo.private,
+        defaultBranch: repo.default_branch,
+        htmlUrl: repo.html_url,
+        updatedAt: repo.updated_at ?? repo.created_at ?? new Date(0).toISOString(),
+      })),
+    )
+    if (data.length < 100) break
+  }
+  return repositories.slice(0, MAX_REPOSITORIES)
+}
+
+function isPermissionFailure(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'status' in error &&
+    ((error as { status?: number }).status === 403 || (error as { status?: number }).status === 404)
+  )
+}
+
+function unavailableFinding(
+  repo: Repository,
+  category: Finding['category'],
+  message: string,
+): Finding {
+  const now = new Date().toISOString()
+  const sectionName = {
+    security: 'Security alerts',
+    dependencies: 'Dependency updates',
+    workflows: 'Workflow runs',
+    documentation: 'Repository files',
+    issues: 'Issue threads',
+    quality: 'Repository checks',
+  }[category]
+  return {
+    id: `${repo.id}-${category}-unavailable`,
+    repositoryId: repo.id,
+    repositoryName: `${repo.owner}/${repo.name}`,
+    category,
+    severity: 'info',
+    title: `${sectionName} could not be read`,
+    summary: message,
+    observedAt: now,
+    sourceUrl: repo.htmlUrl,
+    rationale:
+      'The available GitHub evidence is incomplete, so this area is marked unavailable rather than healthy.',
+    recommendedAction:
+      'Check this token’s selected-repository access and read permissions, then scan again.',
+    confidence: 'high',
+    evidence: [
+      {
+        label: 'Access status',
+        detail: 'GitHub did not provide this data to the current read-only connection.',
+      },
+    ],
+  }
+}
+
+async function safely<T>(
+  request: () => Promise<T>,
+): Promise<{ value?: T; failed: boolean; forbidden: boolean }> {
+  try {
+    return { value: await request(), failed: false, forbidden: false }
+  } catch (error) {
+    return { failed: true, forbidden: isPermissionFailure(error) }
+  }
+}
+
+export async function scanRepository(
+  client: GitHubClient,
+  repo: Repository,
+  accountLogin: string | null,
+  now = new Date(),
+): Promise<Finding[]> {
+  const { owner, name, id, defaultBranch, htmlUrl } = repo
+  const [
+    contentsResult,
+    workflowResult,
+    checksResult,
+    alertsResult,
+    dependencyPrsResult,
+    issuesResult,
+  ] = await Promise.all([
+    safely(() => client.rest.repos.getContent({ owner, repo: name, path: '' })),
+    safely(() =>
+      client.rest.actions.listWorkflowRunsForRepo({
+        owner,
+        repo: name,
+        branch: defaultBranch,
+        per_page: 20,
+      }),
+    ),
+    safely(() =>
+      client.rest.checks.listForRef({ owner, repo: name, ref: defaultBranch, per_page: 100 }),
+    ),
+    safely(() =>
+      client.rest.dependabot.listAlertsForRepo({
+        owner,
+        repo: name,
+        state: 'open',
+        per_page: 100,
+      }),
+    ),
+    safely(() =>
+      client.rest.pulls.list({
+        owner,
+        repo: name,
+        state: 'open',
+        sort: 'updated',
+        direction: 'desc',
+        per_page: 100,
+      }),
+    ),
+    safely(() =>
+      client.rest.issues.listForRepo({
+        owner,
+        repo: name,
+        state: 'open',
+        sort: 'updated',
+        direction: 'asc',
+        per_page: MAX_OPEN_ISSUES,
+      }),
+    ),
+  ])
+  const findings: Finding[] = []
+  const observedAt = now.toISOString()
+
+  if (contentsResult.value && Array.isArray(contentsResult.value.data)) {
+    const files = new Set(
+      contentsResult.value.data.flatMap((item) =>
+        item.type === 'file' ? [item.name.toLowerCase()] : [],
+      ),
+    )
+    const documentationChecks: Array<{ filenames: string[]; title: string; description: string }> =
+      [
+        {
+          filenames: [
+            'readme',
+            'readme.md',
+            'readme.markdown',
+            'readme.mdx',
+            'readme.rst',
+            'readme.txt',
+            'readme.adoc',
+          ],
+          title: 'README.md',
+          description: 'A README helps people understand the project and get started.',
+        },
+        {
+          filenames: [
+            'contributing.md',
+            'contributing.markdown',
+            'contributing.rst',
+            'contributing.txt',
+            'contributing.adoc',
+          ],
+          title: 'CONTRIBUTING.md',
+          description: 'A contribution guide lowers the effort needed to send a first change.',
+        },
+        {
+          filenames: [
+            'license',
+            'license.md',
+            'license.txt',
+            'license.rst',
+            'license.adoc',
+            'license-mit',
+            'license-apache',
+            'licence',
+            'copying',
+            'copying.lesser',
+          ],
+          title: 'LICENSE',
+          description: 'A license tells people how they may use and distribute this project.',
+        },
+      ]
+    const missing = documentationChecks.filter(
+      (item) => !item.filenames.some((filename) => files.has(filename)),
+    )
+    for (const item of missing) {
+      const findingKey = item.title.toLowerCase()
+      findings.push({
+        id: `${id}-docs-${findingKey}`,
+        repositoryId: id,
+        repositoryName: `${owner}/${name}`,
+        category: 'documentation',
+        severity: item.title === 'LICENSE' ? 'medium' : 'low',
+        title: `Add a ${item.title}`,
+        summary: item.description,
+        observedAt,
+        sourceUrl: htmlUrl,
+        rationale: `No ${item.title} was found at the repository root.`,
+        recommendedAction: `Review a starter ${item.title} and adapt it to this project.`,
+        confidence: 'high',
+        evidence: [
+          {
+            label: 'Repository root',
+            detail: `${item.title} was not found in the default branch.`,
+            filePath: item.title,
+          },
+        ],
+        ...(item.title === 'CONTRIBUTING.md'
+          ? {
+              fixPreview: {
+                filePath: 'CONTRIBUTING.md',
+                before: '',
+                after: CONTRIBUTING_STARTER,
+                explanation:
+                  'This starter is intentionally generic. Review every step and replace it with commands that are correct for this repository.',
+              },
+            }
+          : {}),
+      })
+    }
+  } else if (contentsResult.failed) {
+    findings.push(unavailableFinding(repo, 'documentation', 'Repository files could not be read.'))
+  }
+
+  if (workflowResult.value) {
+    const runs = workflowResult.value.data.workflow_runs
+    const latest = runs[0]
+    const consecutiveFailures = runs
+      .slice(0, 3)
+      .filter((run) => run.conclusion === 'failure').length
+    if (latest?.conclusion === 'failure') {
+      findings.push({
+        id: `${id}-workflow-${latest.id}`,
+        repositoryId: id,
+        repositoryName: `${owner}/${name}`,
+        category: 'workflows',
+        severity: consecutiveFailures >= 3 ? 'high' : 'medium',
+        title:
+          consecutiveFailures >= 3
+            ? 'The latest three workflow runs failed'
+            : 'The latest workflow run failed',
+        summary: `${latest.name} failed on ${latest.head_branch}.`,
+        observedAt: latest.updated_at,
+        sourceUrl: latest.html_url,
+        rationale:
+          'A failed workflow run is direct evidence that an automated check needs attention.',
+        recommendedAction: 'Open the failed run and inspect its job logs.',
+        confidence: 'high',
+        evidence: [
+          {
+            label: 'Latest run',
+            detail: `${latest.name} · ${latest.event} · ${latest.head_sha.slice(0, 7)}`,
+            sourceUrl: latest.html_url,
+          },
+        ],
+      })
+    }
+  } else if (workflowResult.failed) {
+    findings.push(
+      unavailableFinding(
+        repo,
+        'workflows',
+        workflowResult.forbidden
+          ? 'The token does not have Actions read access for this repository.'
+          : 'Workflow runs could not be read from GitHub.',
+      ),
+    )
+  }
+
+  if (
+    checksResult.value &&
+    checksResult.value.data.check_runs.some((check) => check.conclusion === 'failure')
+  ) {
+    const failed = checksResult.value.data.check_runs.filter(
+      (check) => check.conclusion === 'failure',
+    )
+    findings.push({
+      id: `${id}-checks-${defaultBranch}`,
+      repositoryId: id,
+      repositoryName: `${owner}/${name}`,
+      category: 'quality',
+      severity: 'medium',
+      title: `${failed.length} check${failed.length === 1 ? '' : 's'} failed on ${defaultBranch}`,
+      summary: failed
+        .slice(0, 3)
+        .map((check) => check.name)
+        .join(', '),
+      observedAt,
+      sourceUrl: `${htmlUrl}/tree/${encodeURIComponent(defaultBranch)}`,
+      rationale: 'GitHub reports completed checks with a failing conclusion on the default branch.',
+      recommendedAction:
+        'Review the failed check details and decide whether the default branch needs a fix.',
+      confidence: 'high',
+      evidence: failed.slice(0, 5).map((check) => ({
+        label: check.name,
+        detail: `Conclusion: ${check.conclusion}`,
+        ...(check.html_url ? { sourceUrl: check.html_url } : {}),
+      })),
+    })
+  } else if (checksResult.failed) {
+    findings.push(
+      unavailableFinding(
+        repo,
+        'quality',
+        checksResult.forbidden
+          ? 'The token does not have Checks read access for this repository.'
+          : 'Repository checks could not be read from GitHub.',
+      ),
+    )
+  }
+
+  if (alertsResult.value) {
+    for (const alert of alertsResult.value.data.slice(0, 10)) {
+      const packageName = alert.dependency.package?.name ?? 'A dependency'
+      const advisory = alert.security_advisory
+      const severity =
+        advisory?.severity === 'critical'
+          ? 'critical'
+          : advisory?.severity === 'high'
+            ? 'high'
+            : 'medium'
+      findings.push({
+        id: `${id}-dependabot-${alert.number}`,
+        repositoryId: id,
+        repositoryName: `${owner}/${name}`,
+        category: 'security',
+        severity,
+        title: `${packageName} has an open security alert`,
+        summary:
+          advisory?.summary ?? 'GitHub has reported a security vulnerability in this dependency.',
+        observedAt: alert.updated_at,
+        sourceUrl: alert.html_url,
+        rationale:
+          'This alert is open in GitHub Dependabot. The severity comes from the published advisory.',
+        recommendedAction:
+          'Review the advisory and patched version in GitHub before updating the dependency.',
+        confidence: 'high',
+        evidence: [
+          {
+            label: 'Dependabot alert',
+            detail: `${advisory?.severity ?? 'Unrated'} · ${alert.dependency.manifest_path}`,
+            sourceUrl: alert.html_url,
+          },
+        ],
+      })
+    }
+  } else if (alertsResult.failed) {
+    findings.push(
+      unavailableFinding(
+        repo,
+        'security',
+        alertsResult.forbidden
+          ? 'Dependabot alerts are unavailable to this token for this repository.'
+          : 'Dependabot alerts could not be read from GitHub.',
+      ),
+    )
+  }
+
+  if (dependencyPrsResult.value) {
+    const updatePullRequests = dependencyPrsResult.value.data
+      .filter((pullRequest) => /^(dependabot|renovate)\//i.test(pullRequest.head.ref))
+      .slice(0, 10)
+    for (const pullRequest of updatePullRequests) {
+      findings.push({
+        id: `${id}-dependency-pr-${pullRequest.number}`,
+        repositoryId: id,
+        repositoryName: `${owner}/${name}`,
+        category: 'dependencies',
+        severity:
+          now.getTime() - Date.parse(pullRequest.updated_at) > 14 * 24 * 60 * 60 * 1000
+            ? 'medium'
+            : 'low',
+        title: 'A dependency update is waiting for review',
+        summary: pullRequest.title,
+        observedAt: pullRequest.updated_at,
+        sourceUrl: pullRequest.html_url,
+        rationale:
+          'An open Dependabot or Renovate pull request contains an available dependency update.',
+        recommendedAction: 'Review the changelog and checks before merging or closing the update.',
+        confidence: 'high',
+        evidence: [
+          {
+            label: `Update pull request #${pullRequest.number}`,
+            detail: `${pullRequest.head.ref} · updated ${new Date(pullRequest.updated_at).toLocaleDateString('en-US')}`,
+            sourceUrl: pullRequest.html_url,
+          },
+        ],
+      })
+    }
+  } else if (dependencyPrsResult.failed) {
+    findings.push(
+      unavailableFinding(
+        repo,
+        'dependencies',
+        dependencyPrsResult.forbidden
+          ? 'The token does not have Pull requests read access for this repository.'
+          : 'Open dependency update pull requests could not be read from GitHub.',
+      ),
+    )
+  }
+
+  const issues = (issuesResult.value?.data ?? []).filter((issue) => !('pull_request' in issue))
+  const oldIssues = issues
+    .filter((issue) => now.getTime() - Date.parse(issue.updated_at) >= THREE_DAYS)
+    .slice(0, MAX_ISSUE_THREADS_TO_READ)
+  const threads = await Promise.all(
+    oldIssues.map(async (issue) => {
+      const result = await safely(() =>
+        client.rest.issues.listComments({
+          owner,
+          repo: name,
+          issue_number: issue.number,
+          per_page: 100,
+        }),
+      )
+      const comments = result.value?.data ?? []
+      const latestComment = comments.at(-1)
+      const latestAuthor = latestComment?.user?.login
+      const maintainerReplied = Boolean(
+        latestAuthor && (latestAuthor === owner || latestAuthor === accountLogin),
+      )
+      const needsReply = !maintainerReplied && (comments.length === 0 || latestAuthor !== owner)
+      return { issue, latestComment, comments, needsReply, commentsUnavailable: result.failed }
+    }),
+  )
+  for (const { issue, latestComment, comments, needsReply, commentsUnavailable } of threads) {
+    if (commentsUnavailable) {
+      findings.push(
+        unavailableFinding(
+          repo,
+          'issues',
+          'Issue comments could not be read, so unanswered threads are not inferred.',
+        ),
+      )
+      break
+    }
+    if (!needsReply) continue
+    const lastActivityAt = latestComment?.updated_at ?? issue.updated_at
+    findings.push({
+      id: `${id}-issue-${issue.number}`,
+      repositoryId: id,
+      repositoryName: `${owner}/${name}`,
+      category: 'issues',
+      severity:
+        now.getTime() - Date.parse(lastActivityAt) > 14 * 24 * 60 * 60 * 1000 ? 'medium' : 'low',
+      title: `Issue #${issue.number} may need a maintainer reply`,
+      summary: issue.title,
+      observedAt,
+      lastActivityAt,
+      sourceUrl: issue.html_url,
+      rationale:
+        'The issue has been inactive for at least three days, and its latest visible comment is not from the repository owner or connected account.',
+      recommendedAction: 'Read the full issue and comment thread in GitHub before replying.',
+      confidence: accountLogin ? 'medium' : 'low',
+      evidence: [
+        {
+          label: `Issue #${issue.number}`,
+          detail: `${comments.length} comments · last activity ${new Date(lastActivityAt).toLocaleDateString('en-US')}`,
+          sourceUrl: issue.html_url,
+        },
+      ],
+    })
+  }
+
+  if (issuesResult.failed)
+    findings.push(
+      unavailableFinding(
+        repo,
+        'issues',
+        issuesResult.forbidden
+          ? 'The token does not have Issues read access for this repository.'
+          : 'Open issues could not be read from GitHub.',
+      ),
+    )
+  return findings
+}
+
+export async function createRemediationPullRequest(
+  client: GitHubClient,
+  repo: Repository,
+  finding: Finding,
+): Promise<PullRequestResult> {
+  const preview = finding.fixPreview
+  if (
+    !preview ||
+    preview.filePath !== 'CONTRIBUTING.md' ||
+    preview.before !== '' ||
+    preview.after !== CONTRIBUTING_STARTER
+  ) {
+    return { ok: false, error: 'This finding does not contain a supported safe starter fix.' }
+  }
+  const { owner, name } = repo
+  let branch: string | null = null
+  try {
+    const existing = await client.rest.repos.getContent({
+      owner,
+      repo: name,
+      path: preview.filePath,
+      ref: repo.defaultBranch,
+    })
+    if (existing.data)
+      return {
+        ok: false,
+        error: 'CONTRIBUTING.md now exists. Scan again before creating a pull request.',
+      }
+  } catch (error) {
+    if (!(
+      typeof error === 'object' &&
+      error !== null &&
+      'status' in error &&
+      (error as { status?: number }).status === 404
+    )) {
+      return { ok: false, error: 'Could not confirm that the target file is still missing.' }
+    }
+  }
+
+  try {
+    const base = await client.rest.git.getRef({
+      owner,
+      repo: name,
+      ref: `heads/${repo.defaultBranch}`,
+    })
+    branch = `maintainer-desk/add-contributing-${randomUUID().slice(0, 8)}`
+    await client.rest.git.createRef({
+      owner,
+      repo: name,
+      ref: `refs/heads/${branch}`,
+      sha: base.data.object.sha,
+    })
+    await client.rest.repos.createOrUpdateFileContents({
+      owner,
+      repo: name,
+      path: preview.filePath,
+      branch,
+      message: 'docs: add a starter contribution guide',
+      content: Buffer.from(preview.after, 'utf8').toString('base64'),
+    })
+    const pullRequest = await client.rest.pulls.create({
+      owner,
+      repo: name,
+      title: `docs: add a starter ${preview.filePath}`,
+      head: branch,
+      base: repo.defaultBranch,
+      body: [
+        '## Summary',
+        '',
+        `Adds a starter ${preview.filePath} suggested by Maintainer Desk.`,
+        '',
+        '## Before merging',
+        '',
+        '- Review the setup and test instructions against this repository.',
+        '- Replace generic steps with verified project-specific commands.',
+        '- Edit or close this pull request if the guide does not fit.',
+        '',
+        'Created only after a maintainer reviewed the local preview and confirmed this action.',
+      ].join('\n'),
+    })
+    return { ok: true, url: pullRequest.data.html_url, branch }
+  } catch (error) {
+    const status =
+      typeof error === 'object' && error !== null && 'status' in error
+        ? Number((error as { status: number }).status)
+        : 0
+    if (status === 401 || status === 403)
+      return {
+        ok: false,
+        error:
+          'GitHub denied this write. The one-time token needs Contents and Pull requests write permission for this selected repository.',
+      }
+    if (status === 422)
+      return {
+        ok: false,
+        error:
+          'GitHub rejected the change. The default branch may have changed; scan again and review the current file.',
+      }
+    return {
+      ok: false,
+      error: branch
+        ? `The branch ${branch} may have been created, but the pull request could not be completed. Check GitHub before retrying.`
+        : 'Could not create the pull request. Check GitHub access and try again.',
+    }
+  }
+}

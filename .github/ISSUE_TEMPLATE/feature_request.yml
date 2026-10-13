@@ -1,0 +1,22 @@
+name: Feature request
+description: Suggest a maintainer workflow or repository signal
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What maintenance problem are you trying to solve?
+    validations:
+      required: true
+  - type: textarea
+    id: workflow
+    attributes:
+      label: What should Maintainer Desk show or help you do?
+    validations:
+      required: true
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Privacy considerations
+      options:
+        - label: This request can work without sending repository data to a Maintainer Desk server.

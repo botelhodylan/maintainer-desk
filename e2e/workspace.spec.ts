@@ -1,0 +1,149 @@
+import { expect, test } from '@playwright/test'
+import AxeBuilder from '@axe-core/playwright'
+import type { AppState, Finding, Repository } from '../src/core/types'
+
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => {
+    const repository: Repository = {
+      id: 'live-1',
+      owner: 'example-org',
+      name: 'docs-site',
+      description: 'A local test project',
+      private: true,
+      defaultBranch: 'main',
+      htmlUrl: 'https://github.com/example-org/docs-site',
+      updatedAt: '2026-10-10T12:00:00.000Z',
+    }
+    const finding: Finding = {
+      id: 'live-docs',
+      repositoryId: repository.id,
+      repositoryName: 'example-org/docs-site',
+      category: 'documentation',
+      severity: 'low',
+      title: 'Add a CONTRIBUTING.md',
+      summary: 'A contribution guide lowers the effort needed to send a first change.',
+      observedAt: '2026-10-12T12:00:00.000Z',
+      rationale: 'No CONTRIBUTING.md was found at the repository root.',
+      recommendedAction: 'Review a starter CONTRIBUTING.md and adapt it to this project.',
+      confidence: 'high',
+      evidence: [
+        {
+          label: 'Repository root',
+          detail: 'CONTRIBUTING.md was not found in the default branch.',
+          filePath: 'CONTRIBUTING.md',
+        },
+      ],
+      fixPreview: {
+        filePath: 'CONTRIBUTING.md',
+        before: '',
+        after: '# Contributing\n',
+        explanation: 'Review this sample guide.',
+      },
+    }
+    const state: AppState = {
+      account: { login: 'maintainer', avatarUrl: '' },
+      connected: false,
+      rememberedToken: false,
+      canRemember: true,
+      snapshot: {
+        repositories: [],
+        selectedRepositoryIds: [],
+        findings: [],
+        lastScanAt: null as string | null,
+      },
+    }
+    window.maintainerDesk = {
+      getState: async () => structuredClone(state),
+      connect: async () => {
+        state.connected = true
+        state.snapshot.repositories = [repository]
+        return { ok: true, account: state.account, repositories: [repository] }
+      },
+      selectRepositories: async (ids: string[]) => {
+        state.snapshot.selectedRepositoryIds = ids
+      },
+      scan: async () => {
+        const scannedAt = '2026-10-12T12:01:00.000Z'
+        state.snapshot.findings = [finding]
+        state.snapshot.lastScanAt = scannedAt
+        return { ok: true, findings: [finding], scannedRepositoryIds: [repository.id], scannedAt }
+      },
+      createPullRequest: async () => ({
+        ok: true,
+        url: 'https://github.com/example-org/docs-site/pull/1',
+        branch: 'maintainer-desk/add-contributing-test',
+      }),
+      disconnect: async () => {
+        state.connected = false
+      },
+      clearLocalData: async () => {
+        state.snapshot = {
+          repositories: [],
+          selectedRepositoryIds: [],
+          findings: [],
+          lastScanAt: null,
+        }
+      },
+      openExternal: async () => true,
+    }
+  })
+})
+
+test('connects, selects one repository, scans, and inspects an evidence-backed fix', async ({
+  page,
+}) => {
+  await page.goto('/')
+  await expect(page.getByText('Sample workspace')).toBeVisible()
+  await page.getByRole('button', { name: 'Connect GitHub', exact: true }).first().click()
+  await page.getByLabel('Personal access token').fill(`github_pat_${'x'.repeat(35)}`)
+  await page.getByRole('button', { name: 'Connect and list repositories' }).click()
+  await expect(page.getByRole('dialog', { name: 'Choose repositories' })).toBeVisible()
+  await page.getByRole('checkbox', { name: 'example-org/docs-site' }).check()
+  await page.getByRole('button', { name: 'Save selection' }).click()
+  await expect(page.getByRole('button', { name: 'Scan selected' })).toBeEnabled()
+  await page.getByRole('button', { name: 'Scan selected' }).click()
+  await expect(page.getByRole('heading', { name: 'Add a CONTRIBUTING.md' })).toBeVisible()
+  await page.getByRole('button', { name: 'Review local fix' }).click()
+  await expect(page.getByRole('dialog', { name: 'Review the suggested change' })).toBeVisible()
+  await expect(page.getByText('Review this sample guide.')).toBeVisible()
+  await page.getByRole('button', { name: /Continue to pull request/ }).click()
+  await expect(page.getByRole('dialog', { name: 'Open a pull request' })).toBeVisible()
+  await expect(page.getByText(/separate one-time token/)).toBeVisible()
+})
+
+test('keeps the dashboard and connection dialog keyboard and contrast accessible', async ({
+  page,
+}) => {
+  await page.goto('/')
+  await expect(page.getByText('Sample workspace')).toBeVisible()
+  const dashboardAudit = await new AxeBuilder({ page }).analyze()
+  expect(dashboardAudit.violations).toEqual([])
+
+  const connectButton = page.getByRole('button', { name: 'Connect GitHub', exact: true }).first()
+  await connectButton.click()
+  const connectionDialog = page.getByRole('dialog', { name: 'Connect with read-only access' })
+  await expect(connectionDialog).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Close connection dialog' })).toBeFocused()
+  const dialogAudit = await new AxeBuilder({ page }).analyze()
+  expect(dialogAudit.violations).toEqual([])
+
+  await page.keyboard.press('Escape')
+  await expect(connectionDialog).toBeHidden()
+  await expect(connectButton).toBeFocused()
+})
+
+test('keeps narrow dashboard filters visible without horizontal page overflow', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/')
+  await expect(page.getByText('Sample workspace')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Documentation', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Dependencies', exact: true })).toBeVisible()
+
+  const pageWidth = await page.evaluate(() => document.documentElement.scrollWidth)
+  expect(pageWidth).toBeLessThanOrEqual(390)
+
+  const mobileAudit = await new AxeBuilder({ page }).analyze()
+  expect(mobileAudit.violations).toEqual([])
+})
