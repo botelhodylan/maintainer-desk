@@ -86,16 +86,16 @@ Fix safety, privacy, or misleading-finding problems before stable release. Add o
 
 ## Sign-off
 
-Link each result to redacted evidence or a follow-up issue. Keep a gate open if the test was skipped, run only with mocks, or produced ambiguous evidence.
+Give every gate the stable ID shown below. Link each passed result to an immutable CI run or a redacted evidence note committed under `docs/acceptance-evidence/`. Keep a gate open if the test was skipped, run only with mocks, or produced ambiguous evidence. Never commit raw screenshots, logs, repository names, issue titles, or source from private-repository tests; keep those raw materials local and link only the sanitized result.
 
-| Gate                                          | Result  | Evidence or issue |
-| --------------------------------------------- | ------- | ----------------- |
-| Chromatic run and visual review               | Pending |                   |
-| Private-repository permissions and scan       | Pending |                   |
-| Partial permission and unavailable coverage   | Pending |                   |
-| Optional pull-request creation                | Pending |                   |
-| Remember me and secure-store failure          | Pending |                   |
-| Windows install, upgrade, launch, and removal | Pending |                   |
-| macOS install, upgrade, launch, and removal   | Pending |                   |
-| Linux install, upgrade, launch, and removal   | Pending |                   |
-| Maintainer beta feedback and follow-ups       | Pending |                   |
+| Gate ID             | Gate                                          | Result  | Evidence |
+| ------------------- | --------------------------------------------- | ------- | -------- |
+| CHROMATIC           | Chromatic run and visual review               | Pending |          |
+| PRIVATE_SCAN        | Private-repository permissions and scan       | Pending |          |
+| PARTIAL_PERMISSIONS | Partial permission and unavailable coverage   | Pending |          |
+| PR_CREATION         | Optional pull-request creation                | Pending |          |
+| REMEMBER_ME         | Remember me and secure-store failure          | Pending |          |
+| WINDOWS_INSTALL     | Windows install, upgrade, launch, and removal | Pending |          |
+| MACOS_INSTALL       | macOS install, upgrade, launch, and removal   | Pending |          |
+| LINUX_INSTALL       | Linux install, upgrade, launch, and removal   | Pending |          |
+| BETA_FEEDBACK       | Maintainer beta feedback and follow-ups       | Pending |          |
