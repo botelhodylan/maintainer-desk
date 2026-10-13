@@ -27,10 +27,14 @@ export function createGitHubClient(token: string): GitHubClient {
   })
 }
 
+export async function verifyAuthenticatedAccount(client: GitHubClient): Promise<GitHubAccount> {
+  const { data } = await client.rest.users.getAuthenticated()
+  return { login: data.login, avatarUrl: data.avatar_url }
+}
+
 export async function getAccount(client: GitHubClient): Promise<GitHubAccount | null> {
   try {
-    const { data } = await client.rest.users.getAuthenticated()
-    return { login: data.login, avatarUrl: data.avatar_url }
+    return await verifyAuthenticatedAccount(client)
   } catch {
     // Account metadata is helpful for the UI, but repository access does not depend on it.
     return null

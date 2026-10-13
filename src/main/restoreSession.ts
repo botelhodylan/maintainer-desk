@@ -17,7 +17,7 @@ const EMPTY_SESSION: RestoredSession = {
 
 export async function restoreRememberedSession(
   saved: RememberedTokenReadResult,
-  resolveAccount: (token: string) => Promise<GitHubAccount | null>,
+  verifyAccount: (token: string) => Promise<GitHubAccount>,
 ): Promise<RestoredSession> {
   if (saved.status === 'none') return EMPTY_SESSION
 
@@ -34,7 +34,7 @@ export async function restoreRememberedSession(
   }
 
   try {
-    const account = await resolveAccount(saved.token)
+    const account = await verifyAccount(saved.token)
     return {
       activeToken: saved.token,
       activeAccount: account,

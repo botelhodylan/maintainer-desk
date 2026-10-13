@@ -7,6 +7,7 @@ import {
   isRateLimitFailure,
   listRepositories,
   scanRepository,
+  verifyAuthenticatedAccount,
 } from '../core/github'
 import {
   findingSchema,
@@ -339,7 +340,7 @@ app.whenReady().then(async () => {
   snapshot = storedSnapshot.snapshot
   snapshotStorage = storedSnapshot.storageStatus
   const restoredSession = await restoreRememberedSession(await loadRememberedToken(), (token) =>
-    getAccount(createGitHubClient(token)),
+    verifyAuthenticatedAccount(createGitHubClient(token)),
   )
   activeToken = restoredSession.activeToken
   activeAccount = restoredSession.activeAccount

@@ -1,8 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
   createRemediationPullRequest,
+  getAccount,
   isRateLimitFailure,
   scanRepository,
+  verifyAuthenticatedAccount,
   type GitHubClient,
 } from './github'
 import { createDependabotConfig, detectDependabotEcosystems } from './dependabotConfig'
@@ -21,6 +23,11 @@ const repository: Repository = {
 
 function fakeClient(overrides: Record<string, unknown> = {}): GitHubClient {
   const methods = {
+    users: {
+      getAuthenticated: vi.fn().mockResolvedValue({
+        data: { login: 'maintainer', avatar_url: 'https://avatars.githubusercontent.com/u/1' },
+      }),
+    },
     repos: {
       getContent: vi.fn().mockResolvedValue({ data: [{ name: 'README.md', type: 'file' }] }),
     },
@@ -49,6 +56,23 @@ function fakeClient(overrides: Record<string, unknown> = {}): GitHubClient {
 }
 
 describe('read-only repository scan', () => {
+  it('verifies remembered credentials without swallowing GitHub failures', async () => {
+    const client = fakeClient()
+    const users = client.rest.users as unknown as {
+      getAuthenticated: ReturnType<typeof vi.fn>
+    }
+    await expect(verifyAuthenticatedAccount(client)).resolves.toEqual({
+      login: 'maintainer',
+      avatarUrl: 'https://avatars.githubusercontent.com/u/1',
+    })
+
+    const networkError = new Error('GitHub request failed')
+    users.getAuthenticated.mockRejectedValueOnce(networkError)
+    await expect(verifyAuthenticatedAccount(client)).rejects.toBe(networkError)
+    users.getAuthenticated.mockRejectedValueOnce(networkError)
+    await expect(getAccount(client)).resolves.toBeNull()
+  })
+
   it('recognizes primary and secondary GitHub rate-limit responses', () => {
     expect(
       isRateLimitFailure({
