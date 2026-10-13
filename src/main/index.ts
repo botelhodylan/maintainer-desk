@@ -31,6 +31,7 @@ let mainWindow: BrowserWindow | null = null
 let activeToken: string | null = null
 let activeAccount: AppState['account'] = null
 let rememberedToken = false
+let snapshotStorage: AppState['snapshotStorage'] = 'session-only'
 let snapshot: LocalSnapshot = {
   repositories: [],
   selectedRepositoryIds: [],
@@ -129,7 +130,13 @@ async function openGitHubUrl(url: string): Promise<boolean> {
 }
 
 async function persistSnapshot(): Promise<void> {
-  await writeSnapshot(snapshot)
+  try {
+    const persisted = await writeSnapshot(snapshot)
+    if (persisted) snapshotStorage = 'secure'
+    else if (snapshotStorage !== 'legacy-plaintext') snapshotStorage = 'session-only'
+  } catch {
+    if (snapshotStorage !== 'legacy-plaintext') snapshotStorage = 'session-only'
+  }
 }
 
 function sortRepositories(repositories: Repository[]): Repository[] {
@@ -146,6 +153,7 @@ function registerIpc(): void {
       connected: Boolean(activeToken),
       rememberedToken,
       canRemember,
+      snapshotStorage,
       snapshot,
     } satisfies AppState
   })
@@ -309,13 +317,16 @@ function registerIpc(): void {
     activeToken = null
     activeAccount = null
     rememberedToken = false
+    snapshotStorage = (await getRememberMeAvailability()) ? 'secure' : 'session-only'
   })
 
   register('maintainer-desk:open-external', async (_event, url: string) => openGitHubUrl(url))
 }
 
 app.whenReady().then(async () => {
-  snapshot = await readSnapshot()
+  const storedSnapshot = await readSnapshot()
+  snapshot = storedSnapshot.snapshot
+  snapshotStorage = storedSnapshot.storageStatus
   const token = await loadRememberedToken()
   if (token) {
     activeToken = token

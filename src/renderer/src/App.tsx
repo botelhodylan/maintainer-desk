@@ -511,18 +511,18 @@ export default function App() {
                 </button>
               </div>
             )}
-            {!demo && (
-              <ScanStatusBanner
-                connected={state.connected}
-                hasLocalRepositories={Boolean(snapshot?.repositories.length)}
-                lastScanAt={snapshot?.lastScanAt ?? null}
-                findings={findings}
-                scanning={scanning}
-                onReconnect={() => setConnectOpen(true)}
-                onScan={() => void handleScan()}
-                onReview={reviewCoverageFinding}
-              />
-            )}
+            <ScanStatusBanner
+              connected={state.connected}
+              hasLocalRepositories={!demo && Boolean(snapshot?.repositories.length)}
+              lastScanAt={snapshot?.lastScanAt ?? null}
+              findings={demo ? [] : findings}
+              scanning={scanning}
+              snapshotStorage={state.snapshotStorage}
+              onReconnect={() => setConnectOpen(true)}
+              onScan={() => void handleScan()}
+              onReview={reviewCoverageFinding}
+              onOpenSettings={() => setRoute('settings')}
+            />
 
             <section className="summary-strip" aria-label="Finding summary">
               <SummaryStat

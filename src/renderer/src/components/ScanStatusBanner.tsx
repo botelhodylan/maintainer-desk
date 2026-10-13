@@ -1,5 +1,5 @@
-import { AlertTriangle, Clock3, WifiOff } from 'lucide-react'
-import type { Finding } from '../../../core/types'
+import { AlertTriangle, Clock3, LockKeyhole, WifiOff } from 'lucide-react'
+import type { Finding, SnapshotStorageStatus } from '../../../core/types'
 import { getScanFreshness } from '../utils/scanFreshness'
 
 interface ScanStatusBannerProps {
@@ -8,9 +8,39 @@ interface ScanStatusBannerProps {
   lastScanAt: string | null
   findings: Finding[]
   scanning: boolean
+  snapshotStorage: SnapshotStorageStatus
   onReconnect: () => void
   onScan: () => void
   onReview: (finding: Finding) => void
+  onOpenSettings: () => void
+}
+
+const storageMessages: Partial<
+  Record<SnapshotStorageStatus, { title: string; detail: string; tone: string }>
+> = {
+  'session-only': {
+    title: 'Local snapshots are session-only',
+    detail:
+      'Maintainer Desk could not safely save scan results to this device. They will stay in memory for this session.',
+    tone: 'is-limited',
+  },
+  'legacy-plaintext': {
+    title: 'An existing local snapshot is not encrypted',
+    detail:
+      'The old snapshot was preserved because an encrypted replacement could not be saved. Restore OS secure storage or clear local data before relying on a new offline snapshot.',
+    tone: 'is-warning',
+  },
+  locked: {
+    title: 'The encrypted local snapshot could not be opened',
+    detail:
+      'It remains on this device. Restore access to the OS secure store and restart Maintainer Desk; no snapshot data was deleted.',
+    tone: 'is-warning',
+  },
+  unreadable: {
+    title: 'The local snapshot could not be read',
+    detail: 'It remains on this device. Open Settings to clear it or restore a readable copy.',
+    tone: 'is-warning',
+  },
 }
 
 function isOpen(finding: Finding): boolean {
@@ -27,9 +57,11 @@ export default function ScanStatusBanner({
   lastScanAt,
   findings,
   scanning,
+  snapshotStorage,
   onReconnect,
   onScan,
   onReview,
+  onOpenSettings,
 }: ScanStatusBannerProps) {
   const freshness = getScanFreshness(lastScanAt)
   const incompleteFindings = findings.filter((finding) => finding.coverageIssue && isOpen(finding))
@@ -42,9 +74,29 @@ export default function ScanStatusBanner({
     (finding) => finding.coverageIssue === 'limited',
   )
   const firstIncompleteFinding = incompleteFindings[0]
+  const storageMessage = storageMessages[snapshotStorage]
 
   return (
     <>
+      {storageMessage && (
+        <div
+          className={`scan-storage-banner ${storageMessage.tone}`}
+          role="status"
+          aria-label="Local snapshot storage status"
+        >
+          <span className="scan-storage-banner__icon" aria-hidden="true">
+            <LockKeyhole size={15} />
+          </span>
+          <span className="scan-status-copy">
+            <strong>{storageMessage.title}</strong>
+            <span>{storageMessage.detail}</span>
+          </span>
+          <button className="text-link" type="button" onClick={onOpenSettings}>
+            Open Settings
+          </button>
+        </div>
+      )}
+
       {!connected && hasLocalRepositories && (
         <div className="cache-banner scan-offline-banner" role="status">
           <span className="cache-banner__dot" aria-hidden="true">

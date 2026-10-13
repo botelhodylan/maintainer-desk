@@ -24,9 +24,11 @@ const meta = {
     lastScanAt: new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString(),
     findings: [],
     scanning: false,
+    snapshotStorage: 'secure',
     onReconnect: () => {},
     onScan: () => {},
     onReview: () => {},
+    onOpenSettings: () => {},
   },
 } satisfies Meta<typeof ScanStatusBanner>
 
@@ -41,4 +43,12 @@ export const OfflineLocalSnapshot: Story = {
 
 export const RateLimitedPartialScan: Story = {
   args: { findings: [rateLimitedFinding] },
+}
+
+export const SessionOnlyStorage: Story = {
+  args: { connected: false, hasLocalRepositories: false, snapshotStorage: 'session-only' },
+}
+
+export const LegacyUnencryptedSnapshot: Story = {
+  args: { connected: false, snapshotStorage: 'legacy-plaintext' },
 }

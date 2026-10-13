@@ -50,7 +50,7 @@ Create a fine-grained personal access token limited to the repositories you want
 - Dependabot alerts
 - Code scanning alerts
 
-Metadata is included automatically by GitHub. Maintainer Desk keeps the token in the Electron main process for the current session. **Remember me** is optional and appears only when operating-system secure credential storage is available.
+Metadata is included automatically by GitHub. Maintainer Desk keeps the token in the Electron main process for the current session and encrypts local snapshots with OS-backed secure storage. **Remember me** is optional; if secure storage is unavailable, new snapshots stay in memory instead of being written to disk.
 
 To open a pull request, review the local preview and then paste a separate one-time token with **Contents: read and write** and **Pull requests: read and write** for that repository. Maintainer Desk does not save this token or merge the pull request.
 

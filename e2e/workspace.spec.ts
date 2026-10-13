@@ -60,6 +60,7 @@ test.beforeEach(async ({ page }) => {
       connected: false,
       rememberedToken: false,
       canRemember: true,
+      snapshotStorage: 'secure',
       snapshot: {
         repositories: [],
         selectedRepositoryIds: [],

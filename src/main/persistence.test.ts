@@ -1,0 +1,157 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+const storageMock = vi.hoisted(() => ({
+  userDataPath: '',
+  secureAvailable: true,
+  backend: 'gnome_libsecret',
+  reEncrypt: false,
+  failEncryption: false,
+}))
+
+vi.mock('electron', () => ({
+  app: { getPath: () => storageMock.userDataPath },
+  safeStorage: {
+    isAsyncEncryptionAvailable: async () => storageMock.secureAvailable,
+    getSelectedStorageBackend: () => storageMock.backend,
+    encryptStringAsync: async (value: string) => {
+      if (storageMock.failEncryption) throw new Error('mock encryption failure')
+      return Buffer.from(`encrypted:${value}`)
+    },
+    decryptStringAsync: async (value: Buffer) => ({
+      result: value.toString('utf8').replace(/^encrypted:/, ''),
+      shouldReEncrypt: storageMock.reEncrypt,
+    }),
+  },
+}))
+
+import { clearSnapshot, readSnapshot, writeSnapshot } from './persistence'
+import type { LocalSnapshot } from '../core/types'
+
+const privateSnapshot: LocalSnapshot = {
+  repositories: [
+    {
+      id: 'private-1',
+      owner: 'example',
+      name: 'private-project',
+      description: 'Private repository metadata',
+      private: true,
+      defaultBranch: 'main',
+      htmlUrl: 'https://github.com/example/private-project',
+      updatedAt: '2026-10-12T12:00:00.000Z',
+    },
+  ],
+  selectedRepositoryIds: ['private-1'],
+  findings: [],
+  lastScanAt: '2026-10-12T12:00:00.000Z',
+}
+
+let userDataPath: string
+
+beforeEach(async () => {
+  userDataPath = await mkdtemp(join(tmpdir(), 'maintainer-desk-persistence-'))
+  storageMock.userDataPath = userDataPath
+  storageMock.secureAvailable = true
+  storageMock.backend = 'gnome_libsecret'
+  storageMock.reEncrypt = false
+  storageMock.failEncryption = false
+})
+
+afterEach(async () => {
+  await rm(userDataPath, { recursive: true, force: true })
+})
+
+describe('encrypted local snapshot persistence', () => {
+  it('writes only an OS-encrypted snapshot and reads it back', async () => {
+    expect(await writeSnapshot(privateSnapshot)).toBe(true)
+
+    const file = await readFile(join(userDataPath, 'snapshot.json'), 'utf8')
+    expect(file.startsWith('MAINTAINER_DESK_SNAPSHOT_V1:')).toBe(true)
+    expect(file).not.toContain('private-project')
+    expect(file).not.toContain('Private repository metadata')
+    await expect(readSnapshot()).resolves.toEqual({
+      snapshot: privateSnapshot,
+      storageStatus: 'secure',
+    })
+  })
+
+  it('migrates a legacy plaintext snapshot only after encrypted replacement succeeds', async () => {
+    await writeFile(join(userDataPath, 'snapshot.json'), JSON.stringify(privateSnapshot), 'utf8')
+
+    await expect(readSnapshot()).resolves.toEqual({
+      snapshot: privateSnapshot,
+      storageStatus: 'secure',
+    })
+    const migrated = await readFile(join(userDataPath, 'snapshot.json'), 'utf8')
+    expect(migrated.startsWith('MAINTAINER_DESK_SNAPSHOT_V1:')).toBe(true)
+    expect(migrated).not.toContain('private-project')
+  })
+
+  it('keeps new snapshots in memory when OS-backed encryption is unavailable', async () => {
+    storageMock.secureAvailable = false
+
+    await expect(writeSnapshot(privateSnapshot)).resolves.toBe(false)
+    await expect(readFile(join(userDataPath, 'snapshot.json'), 'utf8')).rejects.toMatchObject({
+      code: 'ENOENT',
+    })
+    await expect(readSnapshot()).resolves.toMatchObject({ storageStatus: 'session-only' })
+  })
+
+  it('preserves and reports an existing plaintext snapshot when migration is unavailable', async () => {
+    storageMock.secureAvailable = false
+    const legacyContent = JSON.stringify(privateSnapshot)
+    await writeFile(join(userDataPath, 'snapshot.json'), legacyContent, 'utf8')
+
+    await expect(readSnapshot()).resolves.toEqual({
+      snapshot: privateSnapshot,
+      storageStatus: 'legacy-plaintext',
+    })
+    await expect(readFile(join(userDataPath, 'snapshot.json'), 'utf8')).resolves.toBe(legacyContent)
+  })
+
+  it('preserves an encrypted snapshot if the OS secure store cannot unlock it', async () => {
+    await writeSnapshot(privateSnapshot)
+    storageMock.secureAvailable = false
+
+    await expect(readSnapshot()).resolves.toMatchObject({
+      snapshot: { repositories: [], findings: [], selectedRepositoryIds: [], lastScanAt: null },
+      storageStatus: 'locked',
+    })
+    await expect(readFile(join(userDataPath, 'snapshot.json'), 'utf8')).resolves.toContain(
+      'MAINTAINER_DESK_SNAPSHOT_V1:',
+    )
+  })
+
+  it('reports a decrypted but malformed snapshot as unreadable and preserves the file', async () => {
+    const malformed =
+      'MAINTAINER_DESK_SNAPSHOT_V1:' + Buffer.from('encrypted:not-json').toString('base64')
+    await writeFile(join(userDataPath, 'snapshot.json'), malformed, 'utf8')
+
+    await expect(readSnapshot()).resolves.toMatchObject({ storageStatus: 'unreadable' })
+    await expect(readFile(join(userDataPath, 'snapshot.json'), 'utf8')).resolves.toBe(malformed)
+  })
+
+  it('keeps a recovered snapshot available if OS key rotation cannot rewrite it', async () => {
+    await writeSnapshot(privateSnapshot)
+    const original = await readFile(join(userDataPath, 'snapshot.json'), 'utf8')
+    storageMock.reEncrypt = true
+    storageMock.failEncryption = true
+
+    await expect(readSnapshot()).resolves.toEqual({
+      snapshot: privateSnapshot,
+      storageStatus: 'secure',
+    })
+    await expect(readFile(join(userDataPath, 'snapshot.json'), 'utf8')).resolves.toBe(original)
+  })
+
+  it('clears the saved snapshot on explicit deletion', async () => {
+    await writeSnapshot(privateSnapshot)
+    await clearSnapshot()
+
+    await expect(readFile(join(userDataPath, 'snapshot.json'), 'utf8')).rejects.toMatchObject({
+      code: 'ENOENT',
+    })
+  })
+})

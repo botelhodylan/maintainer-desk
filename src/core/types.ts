@@ -62,6 +62,14 @@ export type Severity = z.infer<typeof severitySchema>
 export type Evidence = z.infer<typeof evidenceSchema>
 export type Finding = z.input<typeof findingSchema>
 export type Repository = z.infer<typeof repositorySchema>
+export const snapshotStorageStatusSchema = z.enum([
+  'secure',
+  'session-only',
+  'legacy-plaintext',
+  'locked',
+  'unreadable',
+])
+export type SnapshotStorageStatus = z.infer<typeof snapshotStorageStatusSchema>
 
 export type FindingFilter = 'all' | FindingCategory
 
@@ -84,6 +92,7 @@ export interface AppState {
   connected: boolean
   rememberedToken: boolean
   canRemember: boolean
+  snapshotStorage: SnapshotStorageStatus
   snapshot: LocalSnapshot
 }
 

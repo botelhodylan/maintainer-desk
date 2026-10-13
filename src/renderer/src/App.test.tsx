@@ -9,6 +9,7 @@ const demoState: AppState = {
   connected: false,
   rememberedToken: false,
   canRemember: true,
+  snapshotStorage: 'secure',
   snapshot: { repositories: [], selectedRepositoryIds: [], findings: [], lastScanAt: null },
 }
 
@@ -117,6 +118,7 @@ describe('Maintainer Desk workspace', () => {
       ...demoState,
       account: { login: 'maintainer', avatarUrl: '' },
       connected: true,
+      snapshotStorage: 'secure',
       snapshot: {
         repositories: [privateRepository],
         selectedRepositoryIds: [privateRepository.id],
@@ -154,6 +156,7 @@ describe('Maintainer Desk workspace', () => {
     const user = userEvent.setup()
     const state: AppState = {
       ...demoState,
+      snapshotStorage: 'legacy-plaintext',
       snapshot: {
         repositories: [privateRepository],
         selectedRepositoryIds: [privateRepository.id],
@@ -169,9 +172,25 @@ describe('Maintainer Desk workspace', () => {
 
     expect(await screen.findByText('Offline snapshot')).toBeInTheDocument()
     expect(screen.getByText(/may be out of date/)).toBeInTheDocument()
+    expect(screen.getByText('An existing local snapshot is not encrypted')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Reconnect' }))
     expect(
       screen.getByRole('dialog', { name: 'Connect with read-only access' }),
     ).toBeInTheDocument()
+  })
+
+  it('explains when secure snapshot storage is unavailable', async () => {
+    Object.defineProperty(window, 'maintainerDesk', {
+      configurable: true,
+      value: {
+        ...api,
+        getState: vi.fn(async () => ({ ...demoState, snapshotStorage: 'session-only' })),
+      },
+    })
+    render(<App />)
+
+    expect(await screen.findByText('Local snapshots are session-only')).toBeInTheDocument()
+    expect(screen.getByText(/will stay in memory for this session/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Open Settings' })).toBeInTheDocument()
   })
 })

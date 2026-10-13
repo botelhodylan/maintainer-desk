@@ -1,13 +1,24 @@
 import { app, safeStorage } from 'electron'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { findingSchema, repositorySchema, type LocalSnapshot } from '../core/types'
+import {
+  findingSchema,
+  repositorySchema,
+  type LocalSnapshot,
+  type SnapshotStorageStatus,
+} from '../core/types'
 
 const EMPTY_SNAPSHOT: LocalSnapshot = {
   repositories: [],
   selectedRepositoryIds: [],
   findings: [],
   lastScanAt: null,
+}
+const ENCRYPTED_SNAPSHOT_PREFIX = 'MAINTAINER_DESK_SNAPSHOT_V1:'
+
+export type SnapshotReadResult = {
+  snapshot: LocalSnapshot
+  storageStatus: SnapshotStorageStatus
 }
 
 function dataPath(name: string): string {
@@ -21,29 +32,91 @@ async function writeAtomically(path: string, data: string | Buffer): Promise<voi
   await rename(temporaryPath, path)
 }
 
-export async function readSnapshot(): Promise<LocalSnapshot> {
-  try {
-    const parsed = JSON.parse(await readFile(dataPath('snapshot.json'), 'utf8')) as Record<
-      string,
-      unknown
-    >
-    const repositories = repositorySchema.array().safeParse(parsed.repositories)
-    const findings = findingSchema.array().safeParse(parsed.findings)
-    return {
-      repositories: repositories.success ? repositories.data : [],
-      findings: findings.success ? findings.data : [],
-      selectedRepositoryIds: Array.isArray(parsed.selectedRepositoryIds)
-        ? parsed.selectedRepositoryIds.filter((id): id is string => typeof id === 'string')
-        : [],
-      lastScanAt: typeof parsed.lastScanAt === 'string' ? parsed.lastScanAt : null,
-    }
-  } catch {
-    return { ...EMPTY_SNAPSHOT }
+function parseSnapshot(serialized: string): LocalSnapshot {
+  const parsed = JSON.parse(serialized) as Record<string, unknown>
+  const repositories = repositorySchema.array().safeParse(parsed.repositories)
+  const findings = findingSchema.array().safeParse(parsed.findings)
+  return {
+    repositories: repositories.success ? repositories.data : [],
+    findings: findings.success ? findings.data : [],
+    selectedRepositoryIds: Array.isArray(parsed.selectedRepositoryIds)
+      ? parsed.selectedRepositoryIds.filter((id): id is string => typeof id === 'string')
+      : [],
+    lastScanAt: typeof parsed.lastScanAt === 'string' ? parsed.lastScanAt : null,
   }
 }
 
-export async function writeSnapshot(snapshot: LocalSnapshot): Promise<void> {
-  await writeAtomically(dataPath('snapshot.json'), JSON.stringify(snapshot))
+export async function readSnapshot(): Promise<SnapshotReadResult> {
+  let serialized: string
+  try {
+    serialized = await readFile(dataPath('snapshot.json'), 'utf8')
+  } catch (error) {
+    if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT') {
+      return {
+        snapshot: { ...EMPTY_SNAPSHOT },
+        storageStatus: (await getRememberMeAvailability()) ? 'secure' : 'session-only',
+      }
+    }
+    return { snapshot: { ...EMPTY_SNAPSHOT }, storageStatus: 'unreadable' }
+  }
+
+  if (serialized.startsWith(ENCRYPTED_SNAPSHOT_PREFIX)) {
+    if (!(await getRememberMeAvailability()))
+      return { snapshot: { ...EMPTY_SNAPSHOT }, storageStatus: 'locked' }
+    let decrypted: string
+    let shouldReEncrypt: boolean
+    try {
+      const encoded = serialized.slice(ENCRYPTED_SNAPSHOT_PREFIX.length)
+      const result = await safeStorage.decryptStringAsync(Buffer.from(encoded, 'base64'))
+      decrypted = result.result
+      shouldReEncrypt = result.shouldReEncrypt
+    } catch {
+      return { snapshot: { ...EMPTY_SNAPSHOT }, storageStatus: 'locked' }
+    }
+
+    let snapshot: LocalSnapshot
+    try {
+      snapshot = parseSnapshot(decrypted)
+    } catch {
+      return { snapshot: { ...EMPTY_SNAPSHOT }, storageStatus: 'unreadable' }
+    }
+
+    if (shouldReEncrypt) {
+      try {
+        await writeSnapshot(snapshot)
+      } catch {
+        // The current encrypted file remains usable; keep the recovered snapshot in memory.
+      }
+    }
+    return { snapshot, storageStatus: 'secure' }
+  }
+
+  try {
+    const snapshot = parseSnapshot(serialized)
+    if (await getRememberMeAvailability()) {
+      try {
+        if (await writeSnapshot(snapshot)) return { snapshot, storageStatus: 'secure' }
+      } catch {
+        // Preserve and report the existing plaintext snapshot if migration cannot complete.
+      }
+    }
+    return {
+      snapshot,
+      storageStatus: 'legacy-plaintext',
+    }
+  } catch {
+    return { snapshot: { ...EMPTY_SNAPSHOT }, storageStatus: 'unreadable' }
+  }
+}
+
+export async function writeSnapshot(snapshot: LocalSnapshot): Promise<boolean> {
+  if (!(await getRememberMeAvailability())) return false
+  const encrypted = await safeStorage.encryptStringAsync(JSON.stringify(snapshot))
+  await writeAtomically(
+    dataPath('snapshot.json'),
+    ENCRYPTED_SNAPSHOT_PREFIX + encrypted.toString('base64'),
+  )
+  return true
 }
 
 export async function clearSnapshot(): Promise<void> {

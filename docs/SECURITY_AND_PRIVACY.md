@@ -4,7 +4,9 @@
 
 - The desktop app contacts GitHub directly from the user's device.
 - No repository data, issue content, comments, or scan results are sent to a Maintainer Desk server.
-- The offline snapshot is saved as `snapshot.json` in Electron's per-user app-data directory. It is local but is not encrypted by Maintainer Desk; treat it as private repository data on a shared or untrusted device.
+- The offline snapshot is saved as encrypted `snapshot.json` in Electron's per-user app-data directory using OS-backed secure storage. If secure encryption is unavailable, new snapshots stay in memory and are not written to disk.
+- Electron's [`safeStorage`](https://www.electronjs.org/docs/latest/api/safe-storage) delegates encryption to platform providers such as Windows DPAPI, macOS Keychain, or Linux secret stores; Maintainer Desk declines disk persistence when its secure-storage check fails.
+- A pre-encryption plaintext snapshot is preserved and labeled in the UI if it cannot be migrated. When secure storage is available, Maintainer Desk replaces it atomically with an encrypted snapshot; the user can also clear it from Settings.
 - The snapshot includes selected repository IDs and metadata (owner, name, description, visibility, branch, and update time), the last scan time, and derived findings. Findings can include issue and dependency-PR titles, advisory summaries and package names, check/workflow names, branch names, alert rule descriptions, file paths, source links, and local finding status.
 - Older issue titles and metadata are retained only as derived findings. Issue bodies and comment text are not copied into findings; comment data is processed in memory to identify the latest activity and comment count, then discarded.
 - Repository files are read only for local checks and are not retained as a source-code mirror.
@@ -13,7 +15,7 @@
 - Workflow files that exceed the analysis limits or cannot be read are reported as incomplete, never as secure.
 - Scan coverage is stored only as a small status (`unavailable`, `rate-limited`, or `limited`); raw API error bodies, response headers, and rate-limit counters are not retained.
 - Scan timestamps are stored locally so the interface can identify snapshots that may be stale.
-- **Disconnect** removes the active session and remembered token but keeps the offline snapshot. **Clear local data** deletes the snapshot and remembered token.
+- **Disconnect** removes the active session and remembered token but keeps the offline snapshot. **Clear local data** deletes the encrypted or legacy snapshot and remembered token.
 - No product analytics or telemetry is collected by default.
 
 ## GitHub access
@@ -29,7 +31,7 @@
 ## Credential handling
 
 - Do not persist credentials unless the user enables “Remember me.”
-- Use operating-system-backed secure storage for saved credentials; disable “Remember me” if the secure store is unavailable.
+- Use operating-system-backed secure storage for saved credentials and snapshots; disable “Remember me” and disk snapshot persistence if secure storage is unavailable.
 - Keep secrets in the Electron main process; never expose them to renderer JavaScript, logs, crash reports, or URLs.
 - Keep the separate write-enabled token in memory only for the pull-request request; never save it.
 - Provide a disconnect and local-data deletion control.

@@ -656,6 +656,36 @@ button:disabled {
   font-size: 9.5px;
   line-height: 1.45;
 }
+.scan-storage-banner {
+  min-height: 45px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 15px;
+  padding: 9px 13px;
+  color: #d7deec;
+  border: 1px solid #294956;
+  border-radius: 8px;
+  background: linear-gradient(100deg, #14242d, #171c2b);
+}
+.scan-storage-banner.is-warning {
+  border-color: #51432d;
+  background: linear-gradient(100deg, #211d19, #191b29);
+}
+.scan-storage-banner__icon {
+  width: 28px;
+  height: 28px;
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  color: var(--cyan);
+  border-radius: 7px;
+  background: #1b3038;
+}
+.scan-storage-banner.is-warning .scan-storage-banner__icon {
+  color: var(--amber);
+  background: #342c20;
+}
 .scan-freshness-banner,
 .scan-coverage-banner {
   min-height: 48px;
@@ -2228,6 +2258,7 @@ button:disabled {
   }
   .scan-freshness-banner,
   .scan-coverage-banner,
+  .scan-storage-banner,
   .scan-offline-banner {
     align-items: flex-start;
     flex-wrap: wrap;
@@ -2239,6 +2270,7 @@ button:disabled {
   }
   .scan-freshness-banner > .text-link,
   .scan-coverage-banner > .text-link,
+  .scan-storage-banner > .text-link,
   .scan-offline-banner > .text-link {
     margin-left: 35px;
   }
