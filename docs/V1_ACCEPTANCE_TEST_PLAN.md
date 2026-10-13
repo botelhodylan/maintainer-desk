@@ -37,6 +37,16 @@ Use a separate sandbox repository and a separate one-time token with only the re
 
 Run on every supported operating system.
 
+The opt-in Electron probe checks the current OS encryption provider using a dummy value in memory; it does not use a GitHub token or write a credential. On Windows PowerShell, run:
+
+```powershell
+$env:MAINTAINER_DESK_VERIFY_SECURE_STORAGE = '1'
+pnpm exec playwright test e2e/electron.spec.ts --grep "OS secure storage"
+Remove-Item Env:MAINTAINER_DESK_VERIFY_SECURE_STORAGE
+```
+
+On macOS or Linux, run `MAINTAINER_DESK_VERIFY_SECURE_STORAGE=1 pnpm exec playwright test e2e/electron.spec.ts --grep "OS secure storage"`. The probe checks that Linux's `basic_text` fallback is rejected and otherwise performs an encryption/decryption round trip. It supplements the save, restart, revoke, and recovery checks below; it does not replace them.
+
 1. Connect with Remember me unchecked. Restart the app; confirm it opens without an authenticated session while the local snapshot remains available.
 2. Connect with Remember me enabled. Restart the app; confirm the saved token is verified with GitHub before restoring the session.
 3. Disconnect. Confirm the token is forgotten while the cached snapshot remains visible offline.

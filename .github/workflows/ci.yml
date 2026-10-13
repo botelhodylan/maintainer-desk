@@ -43,6 +43,8 @@ jobs:
         run: pnpm exec playwright install --with-deps chromium
 
       - name: Run end-to-end workflows
+        env:
+          MAINTAINER_DESK_VERIFY_SECURE_STORAGE: '1'
         run: xvfb-run -a pnpm test:e2e
 
       - name: Run Chromatic visual checks when configured

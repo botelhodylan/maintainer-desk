@@ -30,6 +30,42 @@ test('desktop shell loads the sandboxed preload bridge and local demo state', as
       expect(diagnostics.processExposure).toBe(false)
       expect(diagnostics.state.connected).toBe(false)
       expect(diagnostics.state.snapshot.repositories).toEqual([])
+
+      if (process.env.MAINTAINER_DESK_VERIFY_SECURE_STORAGE === '1') {
+        const storage = await app.evaluate(async ({ safeStorage }) => {
+          const encryptionAvailable = await safeStorage.isAsyncEncryptionAvailable()
+          const backend =
+            process.platform === 'linux' ? safeStorage.getSelectedStorageBackend() : null
+          const usable = encryptionAvailable && backend !== 'basic_text'
+
+          if (!usable) {
+            return {
+              platform: process.platform,
+              usable,
+              roundTrip: false,
+              plaintextInCiphertext: false,
+            }
+          }
+
+          const plaintext = `maintainer-desk-secure-storage-probe-${Date.now()}`
+          const ciphertext = await safeStorage.encryptStringAsync(plaintext)
+          const decrypted = await safeStorage.decryptStringAsync(ciphertext)
+          return {
+            platform: process.platform,
+            usable,
+            roundTrip: decrypted.result === plaintext,
+            plaintextInCiphertext: ciphertext.includes(Buffer.from(plaintext, 'utf8')),
+          }
+        })
+
+        expect(storage.platform).toBe(process.platform)
+        expect(diagnostics.state.snapshotStorage).toBe(storage.usable ? 'secure' : 'session-only')
+        if (storage.platform === 'win32') expect(storage.usable).toBe(true)
+        if (storage.usable) {
+          expect(storage.roundTrip).toBe(true)
+          expect(storage.plaintextInCiphertext).toBe(false)
+        }
+      }
     } finally {
       await app.close()
     }
