@@ -64,6 +64,8 @@ Download the release-candidate installers from the draft GitHub Release or tagge
 | macOS    | Mount the DMG, install the app, record the exact Gatekeeper warning, and launch it.                                    | Replace the installed app with a newer release-candidate build; confirm it launches and expected local data is readable.     | Remove the app, then record whether app data and Keychain credentials remain. Reinstall and use Clear local data to verify deletion.     |
 | Linux    | Mark the AppImage executable and launch it. Test with a supported secure keyring and with secure storage unavailable.  | Replace the AppImage with a newer release-candidate build; confirm it launches and expected local data is readable.          | Remove the AppImage, then record whether app data and keyring credentials remain. Reinstall and use Clear local data to verify deletion. |
 
+Recorded partial evidence: [Windows installer smoke](acceptance-evidence/windows-installer-smoke.md). The Windows gate remains Pending because this run did not cover the release-candidate checksum, SmartScreen warning, upgrade, or app-data retention steps above.
+
 Do not tell users to bypass an unexpected operating-system warning. Update the troubleshooting guide with the exact warning and checksum steps observed for each platform.
 
 ## Visual regression pipeline
