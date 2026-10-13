@@ -1,0 +1,41 @@
+# Maintainer Desk 1.0 release checklist
+
+Version 1.0 should deliver a dependable, private-by-default maintenance queue with evidence people can act on. This is a release gate, not a promise to implement every repository linter or replace GitHub's specialized security tools.
+
+## Product promise
+
+- [x] Show failed Actions runs and failed default-branch checks.
+- [x] Show open Dependabot security alerts and Dependabot/Renovate update pull requests.
+- [x] Identify missing root-level README, CONTRIBUTING, and license files.
+- [x] Surface older unanswered issues with a link to the original conversation.
+- [x] Inspect workflow YAML as data for selected high-impact GitHub Actions risks; never execute it.
+- [x] Show source links, evidence, severity, rationale, and a suggested next action.
+- [x] Include a demo workspace that works without a GitHub token.
+- [x] Include GitHub code-scanning security alerts, with honest unavailable states when code scanning is disabled or access is missing.
+- [ ] Make scan time, stale cache, rate limits, partial permissions, and unsupported evidence easy to understand in the UI.
+- [ ] Keep category boundaries clear: dependency freshness comes from available Dependabot/Renovate alerts and PRs; code quality comes from GitHub check results. Version-registry comparison and in-app language linters stay out of 1.0.
+
+## Safe fixes and privacy
+
+- [x] Keep read scans separate from optional write authorization; show the local diff and ask before opening a PR.
+- [x] Never merge automatically or run repository-owned code.
+- [ ] Ship at least two deterministic, reviewable PR fixes that are safe for a broad set of repositories; reject stale previews or conflicting files without writing.
+- [ ] Verify selected-repository access, private-repository scans, missing permissions, and disconnect/cache deletion using a real GitHub test repository.
+- [ ] Verify session-only credentials, opt-in OS-backed “Remember me,” and failure behavior when the OS credential store is unavailable.
+- [ ] Review the privacy and security documents against the actual data stored, permissions requested, and each API response retained.
+
+## Release quality and adoption
+
+- [ ] Complete unit, component, API-mock, Playwright, accessibility, and production-build checks for the launch scope.
+- [ ] Run Chromatic visual checks in CI after configuring `CHROMATIC_PROJECT_TOKEN`; Storybook must still build without it.
+- [ ] Do a maintainer beta with the owner's public and private repositories and a small group of external maintainers; fix confusing or unsafe findings before stable release.
+- [ ] Test clean install, launch, upgrade/replacement, and uninstall on Windows, macOS, and Linux. Document any operating-system warning for unsigned installers.
+- [ ] Publish setup, permission, troubleshooting, contribution, vulnerability-reporting, Apache-2.0 license, and release notes documentation.
+- [ ] Confirm required pull-request checks are active and publish only a version-matched tag from `main`.
+
+## Deliberately post-1.0
+
+- Compare every dependency manifest directly against package registries across multiple ecosystems.
+- Reimplement language-specific static analysis or claim a universal code-quality score.
+- Use hosted scanning, cloud AI, repository ingestion, paid hosting, automatic issue changes, or automatic merging.
+- Add platform signing/notarization that requires paid accounts until the cost and distribution benefit are reviewed.

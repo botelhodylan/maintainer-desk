@@ -23,6 +23,7 @@ function fakeClient(overrides: Record<string, unknown> = {}): GitHubClient {
     },
     checks: { listForRef: vi.fn().mockResolvedValue({ data: { check_runs: [] } }) },
     dependabot: { listAlertsForRepo: vi.fn().mockResolvedValue({ data: [] }) },
+    codeScanning: { listAlertsForRepo: vi.fn().mockResolvedValue({ data: [] }) },
     issues: {
       listForRepo: vi.fn().mockResolvedValue({ data: [] }),
       listComments: vi.fn().mockResolvedValue({ data: [] }),
@@ -172,6 +173,81 @@ describe('read-only repository scan', () => {
         ref: 'main',
       }),
     )
+  })
+
+  it('surfaces CodeQL security alerts without retaining alert message or source contents', async () => {
+    const client = fakeClient()
+    const codeScanning = client.rest.codeScanning as unknown as {
+      listAlertsForRepo: ReturnType<typeof vi.fn>
+    }
+    codeScanning.listAlertsForRepo.mockResolvedValue({
+      data: [
+        {
+          number: 4,
+          html_url: 'https://github.com/owner/sample/security/code-scanning/4',
+          updated_at: '2026-10-12T12:00:00.000Z',
+          rule: {
+            id: 'js/path-injection',
+            name: 'Path injection',
+            description: 'A path is built from untrusted input.',
+            tags: ['security', 'external/cwe/cwe-022'],
+            security_severity_level: 'high',
+          },
+          tool: { name: 'CodeQL' },
+          most_recent_instance: {
+            message: { text: 'Private variable marker should not be cached' },
+            location: { path: 'src/private.ts', start_line: 31 },
+          },
+        },
+        {
+          number: 5,
+          html_url: 'https://github.com/owner/sample/security/code-scanning/5',
+          updated_at: '2026-10-12T12:00:00.000Z',
+          rule: {
+            id: 'js/unused-local-variable',
+            name: 'Unused local variable',
+            description: 'An unused variable was found.',
+            tags: ['maintainability'],
+            security_severity_level: null,
+          },
+          tool: { name: 'CodeQL' },
+          most_recent_instance: null,
+        },
+      ],
+    })
+
+    const findings = await scanRepository(client, repository, 'maintainer')
+    const codeFinding = findings.find((finding) => finding.id === '456-code-scanning-4')
+
+    expect(codeFinding).toMatchObject({
+      category: 'security',
+      severity: 'high',
+      title: 'CodeQL: Path injection',
+      sourceUrl: 'https://github.com/owner/sample/security/code-scanning/4',
+    })
+    expect(codeFinding?.evidence[0]).toMatchObject({
+      filePath: 'src/private.ts',
+      detail: 'js/path-injection · high · src/private.ts:31',
+    })
+    expect(JSON.stringify(findings)).not.toContain('Private variable marker')
+    expect(JSON.stringify(findings)).not.toContain('unused-local-variable')
+  })
+
+  it('marks code scanning as unavailable without treating an unconfigured repo as clean', async () => {
+    const client = fakeClient()
+    const codeScanning = client.rest.codeScanning as unknown as {
+      listAlertsForRepo: ReturnType<typeof vi.fn>
+    }
+    codeScanning.listAlertsForRepo.mockRejectedValue(
+      Object.assign(new Error('not found'), { status: 404 }),
+    )
+
+    const findings = await scanRepository(client, repository, 'maintainer')
+    const unavailable = findings.find((finding) => finding.id === '456-code-scanning-unavailable')
+
+    expect(unavailable?.severity).toBe('info')
+    expect(unavailable?.summary).toContain('may be disabled')
+    expect(unavailable?.title).toBe('Code scanning alerts could not be read')
   })
 
   it('marks workflow analysis unavailable when Contents access is denied', async () => {

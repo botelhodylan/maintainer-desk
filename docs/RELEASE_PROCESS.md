@@ -1,0 +1,37 @@
+# Pull request and release process
+
+Maintainer Desk ships from `main`. Changes move through a short-lived branch and pull request so code, documentation, tests, and all three desktop packages are checked before merge.
+
+## Change cycle
+
+1. Update your local `main`, then create a branch such as `feat/code-scanning-alerts`, `fix/token-error-copy`, or `docs/release-process`.
+2. Make one focused change. Run `pnpm build`; run `pnpm test:e2e` for UI or workflow changes.
+3. Push the branch and open a pull request against `main`. Describe the user problem, summarize the change, and record relevant checks or screenshots.
+4. Wait for all four required GitHub Actions checks: `Type, lint, tests, Storybook, and E2E`, `Package (Windows)`, `Package (macOS)`, and `Package (Linux)`. Review the diff and resolve review conversations.
+5. Squash merge the pull request after reviewing the result. Delete the branch after merge.
+
+Pull requests require the full CI matrix. Maintainer review is expected even though the solo-maintainer branch rule does not require a second approving account.
+
+The `main` branch requires pull requests, current results from all four checks, and resolved review conversations. Administrators follow the same rules; force pushes and branch deletion are disabled, and linear history is required. The repository accepts squash merges only and deletes merged branches automatically.
+
+## Version and release cycle
+
+1. Pick a SemVer version and update `package.json` in a pull request. The `v`-prefixed Git tag must exactly match that version (for example, `1.0.0-rc.1` uses tag `v1.0.0-rc.1`).
+2. Merge the version change through the normal pull request checks.
+3. Create an annotated tag on the merged `main` commit and push only that tag:
+
+   ```powershell
+   git switch main
+   git pull --ff-only origin main
+   git tag -a v1.0.0 -m "Maintainer Desk v1.0.0"
+   git push origin v1.0.0
+   ```
+
+4. The tag workflow verifies that the version matches `package.json` and that the tagged commit is reachable from `main`. It builds Windows NSIS, macOS DMG, and Linux AppImage installers, then publishes them with generated release notes and a `SHA256SUMS.txt` file. Tags containing a hyphen, such as `v1.0.0-rc.1`, publish as prereleases.
+5. Before announcing a stable release, manually install and launch each platform build, confirm uninstall or replacement behavior, and verify the published checksums.
+
+Do not create a stable `v1.0.0` tag until every gate in the [1.0 release checklist](V1_RELEASE_CHECKLIST.md) is complete. Build artifacts stay in Actions for seven days; only a tag-triggered release publishes installers publicly.
+
+## Release rollback
+
+If an installer or release note is wrong, mark the GitHub Release as a draft or prerelease while investigating. Do not move or force-update a published tag. Fix the issue in a pull request, increment the patch version, and publish a new tag so existing downloads remain traceable.

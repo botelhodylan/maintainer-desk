@@ -216,6 +216,7 @@ export async function scanRepository(
     workflowResult,
     checksResult,
     alertsResult,
+    codeScanningResult,
     dependencyPrsResult,
     issuesResult,
   ] = await Promise.all([
@@ -233,6 +234,14 @@ export async function scanRepository(
     ),
     safely(() =>
       client.rest.dependabot.listAlertsForRepo({
+        owner,
+        repo: name,
+        state: 'open',
+        per_page: 100,
+      }),
+    ),
+    safely(() =>
+      client.rest.codeScanning.listAlertsForRepo({
         owner,
         repo: name,
         state: 'open',
@@ -598,6 +607,72 @@ export async function scanRepository(
           : 'Dependabot alerts could not be read from GitHub.',
       ),
     )
+  }
+
+  if (codeScanningResult.value) {
+    const codeScanningAlerts = codeScanningResult.value.data
+      .filter(
+        (alert) =>
+          alert.rule.security_severity_level != null || alert.rule.tags?.includes('security'),
+      )
+      .slice(0, 10)
+
+    for (const alert of codeScanningAlerts) {
+      const instance = alert.most_recent_instance
+      const location = instance?.location
+      const severityLevel = alert.rule.security_severity_level
+      const severity: Finding['severity'] =
+        severityLevel === 'critical' || severityLevel === 'high'
+          ? severityLevel
+          : severityLevel === 'low'
+            ? 'low'
+            : 'medium'
+      const ruleName = alert.rule.name || alert.rule.id || 'Security finding'
+      const locationDetail = location
+        ? `${location.path}${location.start_line ? `:${location.start_line}` : ''}`
+        : 'Location unavailable'
+
+      findings.push({
+        id: `${id}-code-scanning-${alert.number}`,
+        repositoryId: id,
+        repositoryName: `${owner}/${name}`,
+        category: 'security',
+        severity,
+        title: `${alert.tool.name}: ${ruleName}`,
+        summary: alert.rule.description || 'GitHub reports an open code scanning alert.',
+        observedAt: alert.updated_at ?? observedAt,
+        sourceUrl: alert.html_url,
+        rationale:
+          'GitHub code scanning reports this security rule at the current default-branch location.',
+        recommendedAction:
+          'Review the alert and affected code in GitHub, then decide whether to fix or dismiss it there.',
+        confidence: 'high',
+        evidence: [
+          {
+            label: `${alert.tool.name} alert #${alert.number}`,
+            detail: `${alert.rule.id} · ${severityLevel ?? 'severity not provided'} · ${locationDetail}`,
+            sourceUrl: alert.html_url,
+            ...(location ? { filePath: location.path } : {}),
+          },
+        ],
+      })
+    }
+  } else if (codeScanningResult.failed) {
+    const codeScanningFinding = unavailableFinding(
+      repo,
+      'security',
+      codeScanningResult.status === 403
+        ? 'Grant this token Code scanning alerts: read access to include GitHub code scanning results.'
+        : 'GitHub code scanning may be disabled for this repository, or its alerts are unavailable to this token.',
+    )
+    findings.push({
+      ...codeScanningFinding,
+      id: `${id}-code-scanning-unavailable`,
+      title: 'Code scanning alerts could not be read',
+      sourceUrl: `${htmlUrl}/security/code-scanning`,
+      recommendedAction:
+        'Check whether code scanning is enabled and, if it is, grant the token Code scanning alerts: read access.',
+    })
   }
 
   if (dependencyPrsResult.value) {

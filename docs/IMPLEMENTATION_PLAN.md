@@ -13,6 +13,7 @@
 - Add a fine-grained, read-only connection path for selected repositories.
 - Store a token only for the current session by default. Add opt-in OS-backed persistence.
 - Read repository metadata, workflow/check results, available dependency/security alerts, open issues, and issue comments.
+- Read GitHub code-scanning alerts where configured, and keep disabled or permission-limited results explicitly unavailable.
 - Parse repository health files and workflow definitions locally. Do not run repository-owned code.
 - Create a transparent deterministic priority queue with links to source evidence.
 - Handle missing permissions, private-repository access, API rate limits, stale data, and partial scans without treating unknown as healthy.
@@ -27,6 +28,8 @@
 ## Phase 4 — Open-source release
 
 - Package the desktop app for Windows, macOS, and Linux through GitHub Releases.
+- Require pull requests and the complete CI/package matrix on `main`; publish installers only from version-matched tags on merged commits.
+- Follow the [pull request and release process](RELEASE_PROCESS.md) and complete the [1.0 release checklist](V1_RELEASE_CHECKLIST.md).
 - Publish Apache-2.0 licensing, privacy/security documentation, learner-friendly setup guidance, and contribution instructions.
 - Use GitHub Actions for lint, unit tests, Storybook build, visual checks where credentials are configured, and Playwright end-to-end workflows.
 - Keep the project usable without a hosted service or paid monthly dependency.

@@ -13,8 +13,8 @@
 ## GitHub access
 
 - Begin with selected repositories and read-only permissions.
-- Use read-only API access for repository metadata, workflow/check status, Dependabot alerts, dependency update pull requests, issues, and comments.
-- The fine-grained read token needs Metadata, Contents, Actions, Checks, Issues, Pull requests, and Dependabot alerts set to read access for only the repositories you select.
+- Use read-only API access for repository metadata, workflow/check status, Dependabot and code scanning alerts, dependency update pull requests, issues, and comments.
+- The fine-grained read token needs Metadata, Contents, Actions, Checks, Issues, Pull requests, Dependabot alerts, and Code scanning alerts set to read access for only the repositories you select. Code scanning may be unavailable when it is not enabled for a repository; Maintainer Desk reports that state instead of treating it as clean.
 - Treat missing permissions and inaccessible data as “Unavailable,” never “Passed.”
 - Ask for additional write access only when the user enables pull-request creation.
 - Pull request creation uses a separate one-time token with Contents and Pull requests write access for the selected repository; Maintainer Desk does not remember it.

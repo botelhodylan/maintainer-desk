@@ -793,6 +793,10 @@ function SettingsPage({
             <Check size={13} />
             Dependabot read
           </span>
+          <span>
+            <Check size={13} />
+            Code scanning read
+          </span>
         </div>
       </section>
       <section className="settings-section">

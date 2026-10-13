@@ -146,8 +146,8 @@ export default function ConnectionDialog({
                 <strong>Fine-grained personal access token</strong>
                 <p>
                   Select only the repositories you want to inspect. Grant read-only access to
-                  Contents, Actions, Checks, Issues, Pull requests, and Dependabot alerts. Metadata
-                  is included automatically.
+                  Contents, Actions, Checks, Issues, Pull requests, Dependabot alerts, and Code
+                  scanning alerts. Metadata is included automatically.
                 </p>
               </div>
             </div>

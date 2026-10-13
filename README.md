@@ -23,7 +23,7 @@ Maintainers often inspect Actions, Dependabot, checks, repository files, and iss
 | Area          | Current signal                                                                                                                      |
 | ------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
 | Workflows     | Failed recent runs plus static checks for mutable action references, write-all permissions, and risky pull_request_target patterns. |
-| Security      | Open GitHub Dependabot alerts, with severity from the advisory.                                                                     |
+| Security      | Open Dependabot vulnerability alerts and GitHub code scanning security alerts, with GitHub-provided severity where available.       |
 | Dependencies  | Open Dependabot or Renovate update pull requests waiting for review.                                                                |
 | Documentation | Missing root README, CONTRIBUTING guide, or license file.                                                                           |
 | Code quality  | Failed GitHub check runs on the default branch.                                                                                     |
@@ -48,6 +48,7 @@ Create a fine-grained personal access token limited to the repositories you want
 - Issues
 - Pull requests
 - Dependabot alerts
+- Code scanning alerts
 
 Metadata is included automatically by GitHub. Maintainer Desk keeps the token in the Electron main process for the current session. **Remember me** is optional and appears only when operating-system secure credential storage is available.
 
@@ -96,6 +97,8 @@ The package commands target the current platform. GitHub Actions checks packagin
 - [Product context](docs/PRODUCT_CONTEXT.md)
 - [Implementation plan](docs/IMPLEMENTATION_PLAN.md)
 - [Security and privacy](docs/SECURITY_AND_PRIVACY.md)
+- [1.0 release checklist](docs/V1_RELEASE_CHECKLIST.md)
+- [Pull request and release process](docs/RELEASE_PROCESS.md)
 - [Design system](DESIGN.md)
 - [Contributing](CONTRIBUTING.md)
 - [Security reporting](SECURITY.md)

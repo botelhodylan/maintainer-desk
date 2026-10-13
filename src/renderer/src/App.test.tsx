@@ -58,7 +58,9 @@ describe('Maintainer Desk workspace', () => {
       screen.getByRole('dialog', { name: 'Connect with read-only access' }),
     ).toBeInTheDocument()
     expect(
-      screen.getByText(/Contents, Actions, Checks, Issues, Pull requests, and Dependabot alerts/),
+      screen.getByText(
+        /Contents, Actions, Checks, Issues, Pull requests, Dependabot alerts, and Code scanning alerts/,
+      ),
     ).toBeInTheDocument()
     expect(screen.getByRole('checkbox', { name: /Remember me/ })).toBeEnabled()
   })
