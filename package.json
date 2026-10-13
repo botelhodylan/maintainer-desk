@@ -1,6 +1,7 @@
 {
   "name": "maintainer-desk",
   "productName": "Maintainer Desk",
+  "desktopName": "dev.maintainerdesk.desktop",
   "version": "0.1.0",
   "private": true,
   "description": "A local-first GitHub maintenance cockpit for independent maintainers.",
@@ -31,7 +32,6 @@
   "build": {
     "appId": "dev.maintainerdesk.desktop",
     "productName": "Maintainer Desk",
-    "desktopName": "dev.maintainerdesk.desktop",
     "directories": {
       "output": "release"
     },
