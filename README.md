@@ -20,16 +20,18 @@ Maintainers often inspect Actions, Dependabot, checks, repository files, and iss
 
 ## What it checks
 
-| Area          | Current signal                                                                                     |
-| ------------- | -------------------------------------------------------------------------------------------------- |
-| Workflows     | Latest workflow run on the default branch failed; repeated recent failures receive higher urgency. |
-| Security      | Open GitHub Dependabot alerts, with severity from the advisory.                                    |
-| Dependencies  | Open Dependabot or Renovate update pull requests waiting for review.                               |
-| Documentation | Missing root README, CONTRIBUTING guide, or license file.                                          |
-| Code quality  | Failed GitHub check runs on the default branch.                                                    |
-| Issues        | Older open issues whose latest visible comment may be waiting for a maintainer response.           |
+| Area          | Current signal                                                                                                                      |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| Workflows     | Failed recent runs plus static checks for mutable action references, write-all permissions, and risky pull_request_target patterns. |
+| Security      | Open GitHub Dependabot alerts, with severity from the advisory.                                                                     |
+| Dependencies  | Open Dependabot or Renovate update pull requests waiting for review.                                                                |
+| Documentation | Missing root README, CONTRIBUTING guide, or license file.                                                                           |
+| Code quality  | Failed GitHub check runs on the default branch.                                                                                     |
+| Issues        | Older open issues whose latest visible comment may be waiting for a maintainer response.                                            |
 
 An unavailable API area is labeled **could not be read**. Maintainer Desk does not treat missing permissions as a clean result. Prioritization is deterministic and visible: severity, evidence confidence, then issue age.
+
+Workflow definitions are parsed locally as data and are never executed. The audit reviews at most 20 YAML workflow files per repository, up to 256 KB each. Findings keep the rule and file path, not the workflow contents; files beyond those limits or unavailable files are explicitly marked as incomplete.
 
 ## Try the sample workspace
 

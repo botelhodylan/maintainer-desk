@@ -264,7 +264,7 @@ export default function App() {
             <FolderCheck size={18} />
           </span>
           <span>
-            repo<span className="brand-accent">doctor</span>
+            maintainer<span className="brand-accent">desk</span>
           </span>
         </div>
         <div className="topbar-divider" />
@@ -812,9 +812,9 @@ function SettingsPage({
           <div>
             <strong>Stored locally in your app data folder</strong>
             <p>
-              Repository names, issue titles, links, and derived findings are not uploaded to Repo
-              Doctor. Source files and comment text are not stored. Clear the full local snapshot at
-              any time.
+              Repository names, issue titles, links, and derived findings are not uploaded to
+              Maintainer Desk. Workflow files are parsed locally; source files and comment text are
+              not stored. Clear the full local snapshot at any time.
             </p>
           </div>
         </div>

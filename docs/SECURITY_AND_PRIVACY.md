@@ -5,6 +5,8 @@
 - The desktop app contacts GitHub directly from the user's device.
 - No repository data, issue content, comments, or scan results are sent to a Maintainer Desk server.
 - Repository files are read only for local checks and are not retained as a source-code mirror.
+- GitHub Actions YAML is parsed locally as data. The scanner reviews at most 20 workflow files per repository and skips files larger than 256 KB; it never executes workflow code. Findings retain the rule and file path, not YAML contents.
+- Workflow files that exceed the analysis limits or cannot be read are reported as incomplete, never as secure.
 - Derived findings are stored locally and can be deleted from the app.
 - No product analytics or telemetry is collected by default.
 

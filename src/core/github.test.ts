@@ -127,6 +127,71 @@ describe('read-only repository scan', () => {
       findings.some((finding) => finding.sourceUrl === 'https://github.com/owner/sample/pull/8'),
     ).toBe(false)
   })
+
+  it('audits workflow YAML locally and stores only derived security findings', async () => {
+    const client = fakeClient()
+    const source = [
+      'name: private-workflow-marker',
+      'on: pull_request_target',
+      'permissions: write-all',
+    ].join('\n')
+    const encodedContent = Buffer.from(source, 'utf8').toString('base64')
+    const repos = client.rest.repos as unknown as {
+      getContent: ReturnType<typeof vi.fn>
+    }
+    repos.getContent.mockImplementation(({ path }: { path: string }) => {
+      if (path === '')
+        return Promise.resolve({
+          data: [
+            { name: 'README.md', type: 'file' },
+            { name: '.github', type: 'dir' },
+          ],
+        })
+      if (path === '.github/workflows')
+        return Promise.resolve({ data: [{ name: 'ci.yml', type: 'file' }] })
+      return Promise.resolve({
+        data: { type: 'file', encoding: 'base64', content: encodedContent },
+      })
+    })
+
+    const findings = await scanRepository(client, repository, 'maintainer')
+    const workflowFinding = findings.find(
+      (finding) => finding.title === 'Workflow grants write access to every permission',
+    )
+
+    expect(workflowFinding?.category).toBe('security')
+    expect(workflowFinding?.sourceUrl).toBe(
+      'https://github.com/owner/sample/blob/main/.github/workflows/ci.yml',
+    )
+    expect(JSON.stringify(findings)).not.toContain('private-workflow-marker')
+    expect(repos.getContent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        owner: 'owner',
+        repo: 'sample',
+        path: '.github/workflows/ci.yml',
+        ref: 'main',
+      }),
+    )
+  })
+
+  it('marks workflow analysis unavailable when Contents access is denied', async () => {
+    const client = fakeClient()
+    const repos = client.rest.repos as unknown as {
+      getContent: ReturnType<typeof vi.fn>
+    }
+    repos.getContent.mockImplementation(({ path }: { path: string }) => {
+      if (path === '') return Promise.resolve({ data: [{ name: '.github', type: 'dir' }] })
+      return Promise.reject(Object.assign(new Error('forbidden'), { status: 403 }))
+    })
+
+    const findings = await scanRepository(client, repository, 'maintainer')
+    const workflowFinding = findings.find(
+      (finding) => finding.title === 'Workflow definitions could not be reviewed',
+    )
+
+    expect(workflowFinding?.severity).toBe('info')
+    expect(workflowFinding?.summary).toContain('could not be read')
+  })
 })
 
 describe('reviewed pull request creation', () => {

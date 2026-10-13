@@ -1,11 +1,14 @@
 import { Octokit } from '@octokit/rest'
 import { randomUUID } from 'node:crypto'
 import type { Finding, GitHubAccount, PullRequestResult, Repository } from './types'
+import { auditWorkflowYaml } from './workflowAudit'
 
 const API_VERSION = '2022-11-28'
 const MAX_REPOSITORIES = 500
 const MAX_OPEN_ISSUES = 20
 const MAX_ISSUE_THREADS_TO_READ = 8
+const MAX_WORKFLOW_FILES = 20
+const MAX_WORKFLOW_FILE_BYTES = 256 * 1024
 const THREE_DAYS = 3 * 24 * 60 * 60 * 1000
 const CONTRIBUTING_STARTER =
   '# Contributing\n\n## Set up the project\n\n1. Install the documented prerequisites.\n2. Install dependencies with the project package manager.\n3. Run the documented checks before opening a pull request.\n\n## Before submitting\n\n- Describe the change and how you verified it.\n- Link related issues when possible.\n'
@@ -18,7 +21,7 @@ export interface GitHubClient {
 export function createGitHubClient(token: string): GitHubClient {
   return new Octokit({
     auth: token,
-    userAgent: 'Repo-Doctor/0.1.0',
+    userAgent: 'Maintainer-Desk/0.1.0',
     request: { headers: { 'X-GitHub-Api-Version': API_VERSION } },
   })
 }
@@ -109,11 +112,95 @@ function unavailableFinding(
 
 async function safely<T>(
   request: () => Promise<T>,
-): Promise<{ value?: T; failed: boolean; forbidden: boolean }> {
+): Promise<{ value?: T; failed: boolean; forbidden: boolean; status?: number }> {
   try {
     return { value: await request(), failed: false, forbidden: false }
   } catch (error) {
-    return { failed: true, forbidden: isPermissionFailure(error) }
+    const status =
+      typeof error === 'object' && error !== null && 'status' in error
+        ? Number((error as { status: number }).status)
+        : undefined
+    return { failed: true, forbidden: isPermissionFailure(error), status }
+  }
+}
+
+function isWorkflowFileContent(value: unknown): value is { content: string; encoding: string } {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    !Array.isArray(value) &&
+    'content' in value &&
+    typeof value.content === 'string' &&
+    'encoding' in value &&
+    typeof value.encoding === 'string'
+  )
+}
+
+function workflowAuditUnavailableFinding(
+  repo: Repository,
+  rule: string,
+  title: string,
+  summary: string,
+  recommendedAction: string,
+  observedAt: string,
+): Finding {
+  return {
+    id: repo.id + '-workflow-audit-' + rule,
+    repositoryId: repo.id,
+    repositoryName: repo.owner + '/' + repo.name,
+    category: 'security',
+    severity: 'info',
+    title,
+    summary,
+    observedAt,
+    sourceUrl:
+      repo.htmlUrl + '/tree/' + encodeURIComponent(repo.defaultBranch) + '/.github/workflows',
+    rationale:
+      'The workflow security review is incomplete, so these checks are marked unavailable.',
+    recommendedAction,
+    confidence: 'high',
+    evidence: [
+      {
+        label: 'Workflow access',
+        detail: 'Workflow file contents are read in memory and are not included in local findings.',
+        filePath: '.github/workflows',
+      },
+    ],
+  }
+}
+
+function workflowFileTooLargeFinding(
+  repo: Repository,
+  filePath: string,
+  observedAt: string,
+): Finding {
+  const sourceUrl =
+    repo.htmlUrl +
+    '/blob/' +
+    encodeURIComponent(repo.defaultBranch) +
+    '/' +
+    filePath.split('/').map(encodeURIComponent).join('/')
+  return {
+    id: repo.id + '-workflow-' + filePath.toLowerCase().replace(/[^a-z0-9]+/g, '-') + '-size-limit',
+    repositoryId: repo.id,
+    repositoryName: repo.owner + '/' + repo.name,
+    category: 'security',
+    severity: 'info',
+    title: 'A workflow file exceeded the local analysis limit',
+    summary: 'This workflow was larger than 256 KB and was not parsed.',
+    observedAt,
+    sourceUrl,
+    rationale: 'Large files are skipped to keep local workflow analysis bounded.',
+    recommendedAction: 'Review this workflow manually or reduce the file size, then scan again.',
+    confidence: 'high',
+    evidence: [
+      {
+        label: 'Workflow definition',
+        detail: 'The file size exceeded the 256 KB local analysis limit.',
+        filePath,
+        sourceUrl,
+      },
+    ],
   }
 }
 
@@ -265,6 +352,118 @@ export async function scanRepository(
     }
   } else if (contentsResult.failed) {
     findings.push(unavailableFinding(repo, 'documentation', 'Repository files could not be read.'))
+  }
+
+  const hasGithubDirectory =
+    contentsResult.value &&
+    Array.isArray(contentsResult.value.data) &&
+    contentsResult.value.data.some(
+      (item) => item.type === 'dir' && item.name.toLowerCase() === '.github',
+    )
+  if (hasGithubDirectory) {
+    const workflowDirectory = await safely(() =>
+      client.rest.repos.getContent({
+        owner,
+        repo: name,
+        path: '.github/workflows',
+        ref: defaultBranch,
+      }),
+    )
+    if (workflowDirectory.value && Array.isArray(workflowDirectory.value.data)) {
+      const workflowFiles = workflowDirectory.value.data
+        .filter(
+          (item) =>
+            item.type === 'file' &&
+            !item.name.includes('/') &&
+            !item.name.includes('\\') &&
+            /\.(?:yml|yaml)$/i.test(item.name),
+        )
+        .sort((left, right) => left.name.localeCompare(right.name))
+      const filesToScan = workflowFiles.slice(0, MAX_WORKFLOW_FILES)
+      const fileResults = await Promise.all(
+        filesToScan.map(async (file) => {
+          const filePath = '.github/workflows/' + file.name
+          const result = await safely(() =>
+            client.rest.repos.getContent({ owner, repo: name, path: filePath, ref: defaultBranch }),
+          )
+          if (!result.value || !isWorkflowFileContent(result.value.data)) {
+            return {
+              filePath,
+              findings: [] as Finding[],
+              unavailable: result.failed,
+              oversized: false,
+            }
+          }
+          const encodedContent = result.value.data.content
+          const compactContent = encodedContent.replace(/\s/g, '')
+          if (
+            result.value.data.encoding !== 'base64' ||
+            compactContent.length > Math.ceil((MAX_WORKFLOW_FILE_BYTES * 4) / 3)
+          ) {
+            return { filePath, findings: [] as Finding[], unavailable: false, oversized: true }
+          }
+          const source = Buffer.from(compactContent, 'base64').toString('utf8')
+          if (Buffer.byteLength(source, 'utf8') > MAX_WORKFLOW_FILE_BYTES) {
+            return { filePath, findings: [] as Finding[], unavailable: false, oversized: true }
+          }
+          return {
+            filePath,
+            findings: auditWorkflowYaml(repo, filePath, source, observedAt),
+            unavailable: false,
+            oversized: false,
+          }
+        }),
+      )
+      for (const result of fileResults) {
+        findings.push(...result.findings)
+        if (result.oversized)
+          findings.push(workflowFileTooLargeFinding(repo, result.filePath, observedAt))
+      }
+      const unavailableCount = fileResults.filter((result) => result.unavailable).length
+      if (unavailableCount > 0) {
+        findings.push(
+          workflowAuditUnavailableFinding(
+            repo,
+            'files-unavailable',
+            'Some workflow files could not be reviewed',
+            unavailableCount +
+              ' workflow file' +
+              (unavailableCount === 1 ? ' could' : 's could') +
+              ' not be read. Results for those files are unknown.',
+            'Check Contents read access for this repository, then scan again.',
+            observedAt,
+          ),
+        )
+      }
+      if (workflowFiles.length > MAX_WORKFLOW_FILES) {
+        findings.push(
+          workflowAuditUnavailableFinding(
+            repo,
+            'file-limit',
+            'Workflow scan reached its file limit',
+            'Only the first ' +
+              MAX_WORKFLOW_FILES +
+              ' workflow files were reviewed; additional workflow files are unknown.',
+            'Review the remaining workflow files manually.',
+            observedAt,
+          ),
+        )
+      }
+    } else if (
+      workflowDirectory.value ||
+      (workflowDirectory.failed && workflowDirectory.status !== 404)
+    ) {
+      findings.push(
+        workflowAuditUnavailableFinding(
+          repo,
+          'directory-unavailable',
+          'Workflow definitions could not be reviewed',
+          'The workflow directory could not be read. Results are unknown.',
+          'Check repository Contents access and connectivity, then scan again.',
+          observedAt,
+        ),
+      )
+    }
   }
 
   if (workflowResult.value) {
