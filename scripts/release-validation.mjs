@@ -1,6 +1,18 @@
 const STRICT_SEMVER_PATTERN =
   /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/
 
+export const REQUIRED_STABLE_V1_GATE_IDS = Object.freeze([
+  'CHROMATIC',
+  'PRIVATE_SCAN',
+  'PARTIAL_PERMISSIONS',
+  'PR_CREATION',
+  'REMEMBER_ME',
+  'WINDOWS_INSTALL',
+  'MACOS_INSTALL',
+  'LINUX_INSTALL',
+  'BETA_FEEDBACK',
+])
+
 function isStrictSemver(version) {
   if (typeof version !== 'string') return false
 
@@ -22,6 +34,9 @@ export function getReleaseValidationErrors({
   packageVersion,
   tagObjectType,
   reachableFromMain,
+  releaseChecklist,
+  acceptanceTestPlan,
+  evidencePathExists,
 }) {
   const errors = []
 
@@ -38,5 +53,125 @@ export function getReleaseValidationErrors({
     errors.push(`Tag ${tagName} must point to a commit reachable from main.`)
   }
 
+  errors.push(
+    ...getStableV1SignoffErrors({
+      packageVersion,
+      releaseChecklist,
+      acceptanceTestPlan,
+      evidencePathExists,
+    }),
+  )
+
   return errors
+}
+
+export function getStableV1SignoffErrors({
+  packageVersion,
+  releaseChecklist,
+  acceptanceTestPlan,
+  evidencePathExists,
+}) {
+  const stableVersion = typeof packageVersion === 'string' ? packageVersion.split('+', 1)[0] : ''
+  if (stableVersion !== '1.0.0') return []
+
+  const errors = []
+  const checklistItems =
+    typeof releaseChecklist === 'string'
+      ? [...releaseChecklist.matchAll(/^\s*-\s+\[([ xX])\]\s+(.+)$/gm)]
+      : []
+
+  if (checklistItems.length === 0) {
+    errors.push('Stable 1.0 releases require checklist items in docs/V1_RELEASE_CHECKLIST.md.')
+  }
+  for (const [, state, item] of checklistItems) {
+    if (state.toLowerCase() !== 'x') {
+      errors.push(`Stable 1.0 release checklist item is incomplete: ${item.trim()}`)
+    }
+  }
+
+  const signoffHeading =
+    typeof acceptanceTestPlan === 'string' ? /^##\s+Sign-off\s*$/im.exec(acceptanceTestPlan) : null
+  if (!signoffHeading) {
+    errors.push(
+      'Stable 1.0 releases require the Sign-off table in docs/V1_ACCEPTANCE_TEST_PLAN.md.',
+    )
+    return errors
+  }
+
+  const signoffContent = acceptanceTestPlan.slice(signoffHeading.index + signoffHeading[0].length)
+  const tableLines = signoffContent.split(/\r?\n/).filter((line) => /^\s*\|/.test(line))
+  const rows = tableLines
+    .map((line) =>
+      line
+        .split('|')
+        .slice(1, -1)
+        .map((cell) => cell.trim()),
+    )
+    .filter((cells) => cells.length > 0 && !cells.every((cell) => /^:?-{3,}:?$/.test(cell)))
+
+  const header = rows.shift()
+  if (
+    !header ||
+    header.length !== 4 ||
+    header[0].toLowerCase() !== 'gate id' ||
+    header[1].toLowerCase() !== 'gate' ||
+    header[2].toLowerCase() !== 'result' ||
+    header[3].toLowerCase() !== 'evidence'
+  ) {
+    errors.push('Stable 1.0 sign-off table must have Gate ID, Gate, Result, and Evidence columns.')
+    return errors
+  }
+
+  const gates = new Map()
+  for (const row of rows) {
+    if (row.length !== 4 || !row[0]) {
+      errors.push('Stable 1.0 sign-off table contains a malformed gate row.')
+      continue
+    }
+    const [id, , result, evidence] = row
+    gates.set(id, [...(gates.get(id) ?? []), { result, evidence }])
+  }
+
+  for (const id of REQUIRED_STABLE_V1_GATE_IDS) {
+    const records = gates.get(id) ?? []
+    if (records.length === 0) {
+      errors.push(`Stable 1.0 sign-off is missing required gate ${id}.`)
+      continue
+    }
+    if (records.length > 1) {
+      errors.push(`Stable 1.0 sign-off lists gate ${id} more than once.`)
+      continue
+    }
+    const [{ result, evidence }] = records
+    if (result.toLowerCase() !== 'pass') {
+      errors.push(`Stable 1.0 sign-off gate ${id} must have Result "Pass".`)
+    }
+    const evidenceHref = getEvidenceHref(evidence)
+    if (!evidenceHref) {
+      errors.push(`Stable 1.0 sign-off gate ${id} needs a linked evidence record.`)
+    } else if (
+      evidenceHref.startsWith('./acceptance-evidence/') &&
+      (typeof evidencePathExists !== 'function' || !evidencePathExists(evidenceHref))
+    ) {
+      errors.push(`Stable 1.0 sign-off gate ${id} links to missing evidence: ${evidenceHref}.`)
+    }
+  }
+
+  for (const id of gates.keys()) {
+    if (!REQUIRED_STABLE_V1_GATE_IDS.includes(id)) {
+      errors.push(`Stable 1.0 sign-off contains unknown gate ${id}; update the release validator.`)
+    }
+  }
+
+  return errors
+}
+
+function getEvidenceHref(evidence) {
+  const match = /^\[[^\]]+\]\(([^)]+)\)$/.exec(evidence)
+  if (!match) return null
+  if (/^https:\/\/github\.com\/[^/]+\/[^/]+\/actions\/runs\/\d+(?:\/job\/\d+)?$/.test(match[1])) {
+    return match[1]
+  }
+  if (/^\.\/acceptance-evidence\/[A-Za-z0-9][A-Za-z0-9._-]*\.md$/.test(match[1])) return match[1]
+  return null
 }

@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { getReleaseValidationErrors } from './release-validation.mjs'
 
@@ -7,6 +7,13 @@ const repositoryRoot = fileURLToPath(new URL('../', import.meta.url))
 const { version: packageVersion } = JSON.parse(
   readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
 )
+const releaseChecklist = readOptionalFile(
+  new URL('../docs/V1_RELEASE_CHECKLIST.md', import.meta.url),
+)
+const acceptanceTestPlan = readOptionalFile(
+  new URL('../docs/V1_ACCEPTANCE_TEST_PLAN.md', import.meta.url),
+)
+const acceptanceTestPlanUrl = new URL('../docs/V1_ACCEPTANCE_TEST_PLAN.md', import.meta.url)
 const tagName = process.env.GITHUB_REF_NAME ?? ''
 const tagRef = `refs/tags/${tagName}`
 
@@ -32,11 +39,28 @@ const errors = getReleaseValidationErrors({
   packageVersion,
   tagObjectType,
   reachableFromMain,
+  releaseChecklist,
+  acceptanceTestPlan,
+  evidencePathExists: (href) => existsSync(fileURLToPath(new URL(href, acceptanceTestPlanUrl))),
 })
 
 if (errors.length > 0) {
   for (const error of errors) console.error(error)
   process.exitCode = 1
 } else {
-  console.log(`Validated ${tagName}: annotated release tag on main for version ${packageVersion}.`)
+  const signoff =
+    packageVersion.startsWith('1.0.0') && !packageVersion.includes('-')
+      ? ' Stable 1.0 release gates are signed off.'
+      : ''
+  console.log(
+    `Validated ${tagName}: annotated release tag on main for version ${packageVersion}.${signoff}`,
+  )
+}
+
+function readOptionalFile(url) {
+  try {
+    return readFileSync(url, 'utf8')
+  } catch {
+    return null
+  }
 }

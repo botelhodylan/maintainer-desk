@@ -1,9 +1,11 @@
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { getReleaseValidationErrors } from './release-validation.mjs'
+import { getReleaseValidationErrors, REQUIRED_STABLE_V1_GATE_IDS } from './release-validation.mjs'
 
 describe('release tag validation', () => {
   it.each([
-    ['v1.0.0', '1.0.0'],
+    ['v0.1.0', '0.1.0'],
     ['v1.0.0-rc.1', '1.0.0-rc.1'],
   ])('accepts an annotated main tag %s for version %s', (tagName, packageVersion) => {
     expect(
@@ -44,8 +46,8 @@ describe('release tag validation', () => {
   it('accepts valid build metadata without importing project dependencies', () => {
     expect(
       getReleaseValidationErrors({
-        tagName: 'v1.0.0+build.01',
-        packageVersion: '1.0.0+build.01',
+        tagName: 'v0.1.0+build.01',
+        packageVersion: '0.1.0+build.01',
         tagObjectType: 'tag',
         reachableFromMain: true,
       }),
@@ -73,4 +75,96 @@ describe('release tag validation', () => {
       }),
     ).toContain('Tag v1.0.0 must point to a commit reachable from main.')
   })
+
+  it('requires completed 1.0 checklist items and evidence for every stable gate', () => {
+    const releaseChecklist = '# Checklist\n\n- [x] Automated quality checks passed.\n'
+    const acceptanceTestPlan = createSignoffPlan()
+    const validSignoff = getReleaseValidationErrors({
+      tagName: 'v1.0.0',
+      packageVersion: '1.0.0',
+      tagObjectType: 'tag',
+      reachableFromMain: true,
+      releaseChecklist,
+      acceptanceTestPlan,
+      evidencePathExists: () => true,
+    })
+    expect(validSignoff).toEqual([])
+
+    const pendingSignoff = getReleaseValidationErrors({
+      tagName: 'v1.0.0',
+      packageVersion: '1.0.0',
+      tagObjectType: 'tag',
+      reachableFromMain: true,
+      releaseChecklist: releaseChecklist.replace('[x]', '[ ]'),
+      acceptanceTestPlan: acceptanceTestPlan.replace(
+        /^\| CHROMATIC \|.*$/m,
+        '| CHROMATIC | Chromatic run and visual review | Pending | |',
+      ),
+      evidencePathExists: () => true,
+    })
+
+    expect(pendingSignoff).toContain(
+      'Stable 1.0 release checklist item is incomplete: Automated quality checks passed.',
+    )
+    expect(pendingSignoff).toContain('Stable 1.0 sign-off gate CHROMATIC must have Result "Pass".')
+    expect(pendingSignoff).toContain(
+      'Stable 1.0 sign-off gate CHROMATIC needs a linked evidence record.',
+    )
+  })
+
+  it('accepts immutable GitHub Actions run links as sign-off evidence', () => {
+    const acceptanceTestPlan = createSignoffPlan(
+      () => '[workflow run](https://github.com/botelhodylan/maintainer-desk/actions/runs/12345)',
+    )
+    expect(
+      getReleaseValidationErrors({
+        tagName: 'v1.0.0',
+        packageVersion: '1.0.0',
+        tagObjectType: 'tag',
+        reachableFromMain: true,
+        releaseChecklist: '- [x] All gates passed.\n',
+        acceptanceTestPlan,
+      }),
+    ).toEqual([])
+  })
+
+  it('does not require stable launch sign-off for prerelease candidates', () => {
+    expect(
+      getReleaseValidationErrors({
+        tagName: 'v1.0.0-rc.1',
+        packageVersion: '1.0.0-rc.1',
+        tagObjectType: 'tag',
+        reachableFromMain: true,
+      }),
+    ).toEqual([])
+  })
+
+  it('keeps the acceptance-plan gate IDs aligned with the stable release validator', () => {
+    const acceptanceTestPlan = readFileSync(
+      path.resolve(process.cwd(), 'docs/V1_ACCEPTANCE_TEST_PLAN.md'),
+      'utf8',
+    )
+    const signoffSection = acceptanceTestPlan.split(/^##\s+Sign-off\s*$/im)[1]
+    const documentedGateIds = [...signoffSection.matchAll(/^\|\s*([A-Z][A-Z_]+)\s*\|/gm)].map(
+      ([, id]) => id,
+    )
+
+    expect(documentedGateIds.sort()).toEqual([...REQUIRED_STABLE_V1_GATE_IDS].sort())
+  })
+
+  function createSignoffPlan(
+    linkForGate = (id) => `[evidence](./acceptance-evidence/${id.toLowerCase()}.md)`,
+  ) {
+    const rows = REQUIRED_STABLE_V1_GATE_IDS.map(
+      (id) => `| ${id} | ${id} acceptance check | Pass | ${linkForGate(id)} |`,
+    )
+    return [
+      '## Sign-off',
+      '',
+      '| Gate ID | Gate | Result | Evidence |',
+      '| ------- | ---- | ------ | -------- |',
+      ...rows,
+      '',
+    ].join('\n')
+  }
 })

@@ -31,7 +31,7 @@ An active repository ruleset protects version tags matching `v*` from updates an
    git push origin v1.0.0
    ```
 
-4. The tag workflow verifies that the version matches `package.json` and that the tagged commit is reachable from `main`. It builds Windows NSIS, macOS DMG, and Linux AppImage installers, then creates a **draft** GitHub Release with generated notes and a `SHA256SUMS.txt` file. The release is not public until a maintainer publishes it. Tags containing a hyphen, such as `v1.0.0-rc.1`, are marked as prereleases when published.
+4. The tag workflow verifies that the version matches `package.json` and that the annotated tag points to a commit reachable from `main`. Before accepting stable `v1.0.0`, it also requires every checkbox in `docs/V1_RELEASE_CHECKLIST.md` to be complete and every required gate in the `Sign-off` table of `docs/V1_ACCEPTANCE_TEST_PLAN.md` to say `Pass` with a linked evidence record. Prerelease tags such as `v1.0.0-rc.1` skip stable sign-off so they can be used for the maintainer beta. The workflow then builds Windows NSIS, macOS DMG, and Linux AppImage installers, and creates a **draft** GitHub Release with generated notes and a `SHA256SUMS.txt` file. The release is not public until a maintainer publishes it. Tags containing a hyphen are marked as prereleases when published.
    Review the generated notes and all three installers before publishing. Notes should explain the audience and main changes, link setup and permission instructions, list known limitations, and disclose platform-specific installation warnings. Publish a release-candidate draft only when it is ready for external beta testing; publish the stable 1.0 draft only after every gate in the [1.0 release checklist](V1_RELEASE_CHECKLIST.md) is complete and recorded.
 5. Before publishing a stable release, manually install and launch each platform build, confirm uninstall or replacement behavior, and verify the draft release checksums. Download the installers and `SHA256SUMS.txt` into the same folder. On macOS or Linux, run `sha256sum -c SHA256SUMS.txt`. In PowerShell, run:
 
@@ -45,7 +45,7 @@ An active repository ruleset protects version tags matching `v*` from updates an
 
 The Windows installer built during this release cycle is currently unsigned (`Get-AuthenticodeSignature` reports `NotSigned`). Verify the signature status and exact operating-system prompts on clean machines for every stable release. Link users to checksum verification and do not tell them to bypass an unexpected security warning. Keep stable releases as drafts until the acceptance plan and release checklist have recorded the required evidence.
 
-Do not create a stable `v1.0.0` tag until every gate in the [1.0 release checklist](V1_RELEASE_CHECKLIST.md) is complete. Build artifacts stay in Actions for seven days; only a tag-triggered release publishes installers publicly.
+The tag workflow enforces the checklist and evidence sign-off before building a stable `v1.0.0` release. Build artifacts stay in Actions for seven days; only a tag-triggered release prepares a draft installer release, which remains private until a maintainer publishes it.
 
 ## Release rollback
 
