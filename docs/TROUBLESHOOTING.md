@@ -42,6 +42,10 @@ Pull request creation uses a separate one-time token with **Contents: read and w
 
 If a fix preview is stale, its target file already exists, or repository contents changed since the preview was created, scan again and review the updated preview. Maintainer Desk will not overwrite a conflicting file.
 
+## Installer warnings
+
+The current Windows NSIS installer is unsigned, so Windows may show a security warning. Download installers only from the official GitHub release and compare the file's SHA-256 hash with `SHA256SUMS.txt` before opening it. If the checksum is missing or does not match, stop and report the release issue. The project still needs clean-install checks on each supported operating system before 1.0.
+
 ## Still stuck?
 
 Open an issue with the app version, operating system, the relevant error text, and steps to reproduce the problem. Do not include tokens, private repository names, issue contents, or source code. For security issues, follow [SECURITY.md](../SECURITY.md) instead of posting details publicly.

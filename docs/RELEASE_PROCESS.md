@@ -31,6 +31,8 @@ The `main` branch requires pull requests, current results from all four checks, 
    Review the generated notes before announcing a stable release. Make sure they explain the audience and main changes, link setup and permission instructions, list known limitations, and disclose platform-specific installation warnings.
 5. Before announcing a stable release, manually install and launch each platform build, confirm uninstall or replacement behavior, and verify the published checksums.
 
+The Windows installer built during this release cycle is currently unsigned (`Get-AuthenticodeSignature` reports `NotSigned`). Verify the signature status and exact operating-system prompts on clean machines for every stable release. Link users to checksum verification and do not tell them to bypass an unexpected security warning.
+
 Do not create a stable `v1.0.0` tag until every gate in the [1.0 release checklist](V1_RELEASE_CHECKLIST.md) is complete. Build artifacts stay in Actions for seven days; only a tag-triggered release publishes installers publicly.
 
 ## Release rollback
