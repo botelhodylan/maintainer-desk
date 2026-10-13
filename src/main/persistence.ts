@@ -123,23 +123,26 @@ export async function clearSnapshot(): Promise<void> {
   await rm(dataPath('snapshot.json'), { force: true })
 }
 
-function canUseSecureStorage(): Promise<boolean> {
+function canUseSecureStorage(platform: NodeJS.Platform): Promise<boolean> {
   return safeStorage.isAsyncEncryptionAvailable().then((available) => {
     if (!available) return false
-    return process.platform !== 'linux' || safeStorage.getSelectedStorageBackend() !== 'basic_text'
+    // Electron exposes getSelectedStorageBackend on Linux only.
+    return platform !== 'linux' || safeStorage.getSelectedStorageBackend() !== 'basic_text'
   })
 }
 
-export async function getRememberMeAvailability(): Promise<boolean> {
+export async function getRememberMeAvailability(
+  platform: NodeJS.Platform = process.platform,
+): Promise<boolean> {
   try {
-    return await canUseSecureStorage()
+    return await canUseSecureStorage(platform)
   } catch {
     return false
   }
 }
 
 export async function storeRememberedToken(token: string): Promise<void> {
-  if (!(await canUseSecureStorage())) {
+  if (!(await getRememberMeAvailability())) {
     throw new Error('OS secure storage is unavailable. The token was not saved.')
   }
   const encrypted = await safeStorage.encryptStringAsync(token)
@@ -147,7 +150,7 @@ export async function storeRememberedToken(token: string): Promise<void> {
 }
 
 export async function loadRememberedToken(): Promise<string | null> {
-  if (!(await canUseSecureStorage())) return null
+  if (!(await getRememberMeAvailability())) return null
   try {
     const encrypted = await readFile(dataPath('github-token.enc'))
     const decrypted = await safeStorage.decryptStringAsync(encrypted)

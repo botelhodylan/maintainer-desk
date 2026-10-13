@@ -7,6 +7,7 @@ const storageMock = vi.hoisted(() => ({
   userDataPath: '',
   secureAvailable: true,
   backend: 'gnome_libsecret',
+  backendCalls: 0,
   reEncrypt: false,
   failEncryption: false,
 }))
@@ -15,7 +16,10 @@ vi.mock('electron', () => ({
   app: { getPath: () => storageMock.userDataPath },
   safeStorage: {
     isAsyncEncryptionAvailable: async () => storageMock.secureAvailable,
-    getSelectedStorageBackend: () => storageMock.backend,
+    getSelectedStorageBackend: () => {
+      storageMock.backendCalls++
+      return storageMock.backend
+    },
     encryptStringAsync: async (value: string) => {
       if (storageMock.failEncryption) throw new Error('mock encryption failure')
       return Buffer.from(`encrypted:${value}`)
@@ -27,7 +31,12 @@ vi.mock('electron', () => ({
   },
 }))
 
-import { clearSnapshot, readSnapshot, writeSnapshot } from './persistence'
+import {
+  clearSnapshot,
+  getRememberMeAvailability,
+  readSnapshot,
+  writeSnapshot,
+} from './persistence'
 import type { LocalSnapshot } from '../core/types'
 
 const privateSnapshot: LocalSnapshot = {
@@ -55,6 +64,7 @@ beforeEach(async () => {
   storageMock.userDataPath = userDataPath
   storageMock.secureAvailable = true
   storageMock.backend = 'gnome_libsecret'
+  storageMock.backendCalls = 0
   storageMock.reEncrypt = false
   storageMock.failEncryption = false
 })
@@ -64,6 +74,16 @@ afterEach(async () => {
 })
 
 describe('encrypted local snapshot persistence', () => {
+  it('checks Linux fallback storage only on Linux', async () => {
+    storageMock.backend = 'basic_text'
+    await expect(getRememberMeAvailability('linux')).resolves.toBe(false)
+    storageMock.backend = 'gnome_libsecret'
+    await expect(getRememberMeAvailability('linux')).resolves.toBe(true)
+    await expect(getRememberMeAvailability('win32')).resolves.toBe(true)
+    await expect(getRememberMeAvailability('darwin')).resolves.toBe(true)
+    expect(storageMock.backendCalls).toBe(2)
+  })
+
   it('writes only an OS-encrypted snapshot and reads it back', async () => {
     expect(await writeSnapshot(privateSnapshot)).toBe(true)
 

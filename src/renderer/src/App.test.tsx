@@ -189,8 +189,8 @@ describe('Maintainer Desk workspace', () => {
     })
     render(<App />)
 
-    expect(await screen.findByText('Local snapshots are session-only')).toBeInTheDocument()
-    expect(screen.getByText(/will stay in memory for this session/)).toBeInTheDocument()
+    expect(await screen.findByText('New snapshot updates are session-only')).toBeInTheDocument()
+    expect(screen.getByText(/Current changes stay in memory for this session/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Open Settings' })).toBeInTheDocument()
   })
 })

@@ -19,15 +19,15 @@ const storageMessages: Partial<
   Record<SnapshotStorageStatus, { title: string; detail: string; tone: string }>
 > = {
   'session-only': {
-    title: 'Local snapshots are session-only',
+    title: 'New snapshot updates are session-only',
     detail:
-      'Maintainer Desk could not safely save scan results to this device. They will stay in memory for this session.',
+      'OS secure storage is unavailable, so Maintainer Desk could not safely save the latest scan. Current changes stay in memory for this session; any older snapshot stays on disk.',
     tone: 'is-limited',
   },
   'legacy-plaintext': {
     title: 'An existing local snapshot is not encrypted',
     detail:
-      'The old snapshot was preserved because an encrypted replacement could not be saved. Restore OS secure storage or clear local data before relying on a new offline snapshot.',
+      'The old snapshot was preserved because an encrypted replacement could not be saved. Restore OS secure storage and restart Maintainer Desk to migrate it, or clear local data.',
     tone: 'is-warning',
   },
   locked: {
