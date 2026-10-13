@@ -93,6 +93,185 @@ describe('read-only repository scan', () => {
     ).toBe(false)
   })
 
+  it('reports the latest unsuccessful completed run for each workflow independently', async () => {
+    const client = fakeClient()
+    const actions = client.rest.actions as unknown as {
+      listWorkflowRunsForRepo: ReturnType<typeof vi.fn>
+    }
+    const makeRun = (run: {
+      id: number
+      workflowId: number
+      name: string
+      runNumber: number
+      createdAt: string
+      status?: string
+      conclusion?: string | null
+    }) => ({
+      id: run.id,
+      workflow_id: run.workflowId,
+      name: run.name,
+      run_number: run.runNumber,
+      created_at: run.createdAt,
+      updated_at: run.createdAt,
+      status: run.status ?? 'completed',
+      conclusion: run.conclusion ?? 'failure',
+      event: 'push',
+      head_branch: 'main',
+      head_sha: `0123456789abcdef${run.id}`,
+      html_url: `https://github.com/owner/sample/actions/runs/${run.id}`,
+    })
+    actions.listWorkflowRunsForRepo.mockResolvedValue({
+      data: {
+        workflow_runs: [
+          makeRun({
+            id: 11,
+            workflowId: 101,
+            name: 'Build',
+            runNumber: 6,
+            createdAt: '2026-10-12T12:00:00.000Z',
+          }),
+          makeRun({
+            id: 10,
+            workflowId: 101,
+            name: 'Build',
+            runNumber: 5,
+            createdAt: '2026-10-11T12:00:00.000Z',
+          }),
+          makeRun({
+            id: 9,
+            workflowId: 101,
+            name: 'Build',
+            runNumber: 4,
+            createdAt: '2026-10-10T12:00:00.000Z',
+          }),
+          makeRun({
+            id: 21,
+            workflowId: 202,
+            name: 'Docs',
+            runNumber: 3,
+            createdAt: '2026-10-12T11:00:00.000Z',
+          }),
+          makeRun({
+            id: 20,
+            workflowId: 202,
+            name: 'Docs',
+            runNumber: 2,
+            createdAt: '2026-10-11T11:00:00.000Z',
+            conclusion: 'success',
+          }),
+          makeRun({
+            id: 31,
+            workflowId: 303,
+            name: 'Release',
+            runNumber: 2,
+            createdAt: '2026-10-12T10:00:00.000Z',
+            conclusion: 'success',
+          }),
+          makeRun({
+            id: 30,
+            workflowId: 303,
+            name: 'Release',
+            runNumber: 1,
+            createdAt: '2026-10-11T10:00:00.000Z',
+          }),
+          makeRun({
+            id: 41,
+            workflowId: 404,
+            name: 'Deploy',
+            runNumber: 2,
+            createdAt: '2026-10-12T09:00:00.000Z',
+            status: 'in_progress',
+            conclusion: null,
+          }),
+          makeRun({
+            id: 40,
+            workflowId: 404,
+            name: 'Deploy',
+            runNumber: 1,
+            createdAt: '2026-10-11T09:00:00.000Z',
+          }),
+          makeRun({
+            id: 51,
+            workflowId: 505,
+            name: 'Publish',
+            runNumber: 1,
+            createdAt: '2026-10-12T08:00:00.000Z',
+            status: 'queued',
+            conclusion: null,
+          }),
+        ],
+      },
+    })
+
+    const findings = await scanRepository(client, repository, 'maintainer')
+    const workflowFindings = findings.filter(
+      (finding) => finding.category === 'workflows' && finding.id.startsWith('456-workflow-'),
+    )
+
+    expect(workflowFindings).toHaveLength(3)
+    expect(workflowFindings).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: '456-workflow-101',
+          severity: 'high',
+          title: 'Build has 3 consecutive unsuccessful runs',
+        }),
+        expect.objectContaining({
+          id: '456-workflow-202',
+          severity: 'medium',
+          title: 'Docs has an unsuccessful latest completed run',
+        }),
+        expect.objectContaining({
+          id: '456-workflow-404',
+          severity: 'medium',
+          title: 'Deploy has an unsuccessful latest completed run',
+        }),
+      ]),
+    )
+    expect(actions.listWorkflowRunsForRepo).toHaveBeenCalledWith({
+      owner: 'owner',
+      repo: 'sample',
+      branch: 'main',
+      per_page: 100,
+    })
+  })
+
+  it('marks workflow history incomplete when the recent-run window fills', async () => {
+    const client = fakeClient()
+    const actions = client.rest.actions as unknown as {
+      listWorkflowRunsForRepo: ReturnType<typeof vi.fn>
+    }
+    actions.listWorkflowRunsForRepo.mockResolvedValue({
+      data: {
+        workflow_runs: Array.from({ length: 100 }, (_, index) => ({
+          id: index + 1,
+          workflow_id: index + 1,
+          name: `Workflow ${index + 1}`,
+          run_number: 1,
+          created_at: '2026-10-12T12:00:00.000Z',
+          updated_at: '2026-10-12T12:00:00.000Z',
+          status: 'completed',
+          conclusion: 'success',
+          event: 'push',
+          head_branch: 'main',
+          head_sha: '0123456789abcdef0123456789abcdef01234567',
+          html_url: `https://github.com/owner/sample/actions/runs/${index + 1}`,
+        })),
+      },
+    })
+
+    const findings = await scanRepository(client, repository, 'maintainer')
+
+    expect(findings).toContainEqual(
+      expect.objectContaining({
+        id: '456-workflow-history-limited',
+        category: 'workflows',
+        coverageIssue: 'limited',
+        title: 'Workflow history is limited to recent runs',
+      }),
+    )
+  })
+
   it('surfaces an old issue thread without retaining comment text', async () => {
     const client = fakeClient()
     const issues = client.rest.issues as unknown as {

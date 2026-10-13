@@ -6,7 +6,7 @@ Run the [1.0 acceptance test plan](V1_ACCEPTANCE_TEST_PLAN.md) for the private-r
 
 ## Product promise
 
-- [x] Show failed Actions runs and failed default-branch checks.
+- [x] Show unsuccessful latest completed runs per workflow and failed default-branch checks; mark a full 100-run history window incomplete.
 - [x] Show open Dependabot, code-scanning, and secret-scanning security alerts, plus Dependabot/Renovate update pull requests.
 - [x] Identify missing root-level README, CONTRIBUTING, and license files.
 - [x] Surface older unanswered issues with a link to the original conversation.

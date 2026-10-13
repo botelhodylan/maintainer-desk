@@ -20,14 +20,14 @@ Maintainers often inspect Actions, Dependabot, checks, repository files, and iss
 
 ## What it checks
 
-| Area          | Current signal                                                                                                                      |
-| ------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| Workflows     | Failed recent runs plus static checks for mutable action references, write-all permissions, and risky pull_request_target patterns. |
-| Security      | Open Dependabot, code scanning, and secret scanning alerts, with GitHub-provided severity where available.                          |
-| Dependencies  | Open Dependabot or Renovate update pull requests, plus an optional weekly Dependabot setup suggestion for detected manifests.       |
-| Documentation | Missing root README, CONTRIBUTING guide, or license file.                                                                           |
-| Code quality  | Failed GitHub check runs on the default branch.                                                                                     |
-| Issues        | Older open issues whose latest visible comment may be waiting for a maintainer response.                                            |
+| Area          | Current signal                                                                                                                                                                                                        |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Workflows     | Latest completed run per workflow on the default branch, plus static checks for mutable action references, write-all permissions, and risky pull_request_target patterns. A full 100-run window is marked incomplete. |
+| Security      | Open Dependabot, code scanning, and secret scanning alerts, with GitHub-provided severity where available.                                                                                                            |
+| Dependencies  | Open Dependabot or Renovate update pull requests, plus an optional weekly Dependabot setup suggestion for detected manifests.                                                                                         |
+| Documentation | Missing root README, CONTRIBUTING guide, or license file.                                                                                                                                                             |
+| Code quality  | Failed GitHub check runs on the default branch.                                                                                                                                                                       |
+| Issues        | Older open issues whose latest visible comment may be waiting for a maintainer response.                                                                                                                              |
 
 An unavailable, rate-limited, or partially analyzed area is labeled **incomplete**. Maintainer Desk does not treat missing permissions or unknown evidence as a clean result. Prioritization is deterministic and visible: severity, evidence confidence, then issue age.
 

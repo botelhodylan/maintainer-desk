@@ -9,6 +9,7 @@ const MAX_REPOSITORIES = 500
 const MAX_OPEN_ISSUES = 20
 const MAX_ISSUE_THREADS_TO_READ = 8
 const MAX_SECRET_SCANNING_ALERTS = 20
+const MAX_WORKFLOW_RUNS = 100
 const MAX_WORKFLOW_FILES = 20
 const MAX_WORKFLOW_FILE_BYTES = 256 * 1024
 const THREE_DAYS = 3 * 24 * 60 * 60 * 1000
@@ -232,6 +233,10 @@ function secretAlertFileLocation(
   }
 }
 
+function isFailedWorkflowConclusion(conclusion: string | null): boolean {
+  return conclusion === 'failure' || conclusion === 'timed_out' || conclusion === 'action_required'
+}
+
 function workflowAuditUnavailableFinding(
   repo: Repository,
   rule: string,
@@ -326,7 +331,7 @@ export async function scanRepository(
         owner,
         repo: name,
         branch: defaultBranch,
-        per_page: 20,
+        per_page: MAX_WORKFLOW_RUNS,
       }),
     ),
     safely(() =>
@@ -718,35 +723,66 @@ export async function scanRepository(
 
   if (workflowResult.value) {
     const runs = workflowResult.value.data.workflow_runs
-    const latest = runs[0]
-    const consecutiveFailures = runs
-      .slice(0, 3)
-      .filter((run) => run.conclusion === 'failure').length
-    if (latest?.conclusion === 'failure') {
+    const runsByWorkflow = new Map<number, typeof runs>()
+    for (const run of runs) {
+      const workflowRuns = runsByWorkflow.get(run.workflow_id) ?? []
+      workflowRuns.push(run)
+      runsByWorkflow.set(run.workflow_id, workflowRuns)
+    }
+
+    for (const [workflowId, workflowRuns] of runsByWorkflow) {
+      workflowRuns.sort((left, right) => Date.parse(right.created_at) - Date.parse(left.created_at))
+      const completedRuns = workflowRuns.filter((run) => run.status === 'completed')
+      const latest = completedRuns[0]
+      if (!latest || !isFailedWorkflowConclusion(latest.conclusion)) continue
+
+      let consecutiveFailures = 0
+      for (const run of completedRuns) {
+        if (!isFailedWorkflowConclusion(run.conclusion)) break
+        consecutiveFailures += 1
+      }
+
       findings.push({
-        id: `${id}-workflow-${latest.id}`,
+        id: `${id}-workflow-${workflowId}`,
         repositoryId: id,
         repositoryName: `${owner}/${name}`,
         category: 'workflows',
         severity: consecutiveFailures >= 3 ? 'high' : 'medium',
         title:
           consecutiveFailures >= 3
-            ? 'The latest three workflow runs failed'
-            : 'The latest workflow run failed',
-        summary: `${latest.name} failed on ${latest.head_branch}.`,
+            ? `${latest.name} has ${consecutiveFailures} consecutive unsuccessful runs`
+            : `${latest.name} has an unsuccessful latest completed run`,
+        summary: `The latest completed run ended with ${latest.conclusion} on ${latest.head_branch}.`,
         observedAt: latest.updated_at,
         sourceUrl: latest.html_url,
         rationale:
-          'A failed workflow run is direct evidence that an automated check needs attention.',
-        recommendedAction: 'Open the failed run and inspect its job logs.',
+          'The latest completed run for this workflow did not pass, so its automated check needs attention.',
+        recommendedAction: 'Open the run and inspect its job logs.',
         confidence: 'high',
         evidence: [
           {
-            label: 'Latest run',
-            detail: `${latest.name} · ${latest.event} · ${latest.head_sha.slice(0, 7)}`,
+            label: `Latest run #${latest.run_number}`,
+            detail: `${latest.name} · ${latest.event} · ${latest.conclusion} · ${latest.head_sha.slice(0, 7)}`,
             sourceUrl: latest.html_url,
           },
         ],
+      })
+    }
+
+    if (runs.length === MAX_WORKFLOW_RUNS) {
+      const historyLimit = unavailableFinding(
+        repo,
+        'workflows',
+        `Only the ${MAX_WORKFLOW_RUNS} most recent default-branch workflow runs were reviewed. Older workflows may be outside this scan window.`,
+        'limited',
+      )
+      findings.push({
+        ...historyLimit,
+        id: `${id}-workflow-history-limited`,
+        title: 'Workflow history is limited to recent runs',
+        sourceUrl: `${htmlUrl}/actions`,
+        recommendedAction:
+          'Open Actions in GitHub and review workflows whose latest runs may be older than the recent scan window.',
       })
     }
   } else if (workflowResult.failed) {

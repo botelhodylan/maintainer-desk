@@ -13,7 +13,7 @@ Secret-scanning alert reads also require the token owner to be an administrator 
 
 1. Connect with access to one sandbox repository and confirm the picker does not offer repositories outside the token's selection.
 2. Select a private sandbox repository, scan it, and confirm findings link to the expected repository and file, issue, check, workflow, or alert evidence.
-3. Seed synthetic fixtures for a failed workflow/check, a missing project document, a stale unanswered issue, an open dependency update pull request, and an open secret-scanning alert. Confirm each appears once with a clear next step; verify the secret alert shows only its type and location, never its matched value.
+3. Seed synthetic fixtures for a failed workflow/check, a missing project document, a stale unanswered issue, an open dependency update pull request, and an open secret-scanning alert. Confirm a failure in one workflow remains visible when another workflow succeeds, a newer success clears an older failure for that workflow, and a full 100-run window is marked incomplete. Verify the secret alert shows only its type and location, never its matched value.
 4. Repeat with one required read permission removed. Confirm affected coverage is labeled unavailable or incomplete, never healthy; restore the permission and rescan.
 5. Disable code scanning on a fixture repository, then scan it. Confirm the UI explains that code-scanning evidence is unavailable rather than reporting a clean result.
 6. Inspect the local snapshot after scanning. Confirm it contains derived findings but not issue/comment bodies, matched secret values, or a copy of repository source files.

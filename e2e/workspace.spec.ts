@@ -165,6 +165,20 @@ test('explains secret-scanning alerts without showing a matched secret value', a
   expect(securityFindingAudit.violations).toEqual([])
 })
 
+test('lets maintainers review a failed workflow from the workflow filter', async ({ page }) => {
+  await page.goto('/')
+  await expect(page.getByText('Sample workspace')).toBeVisible()
+  await page.getByRole('button', { name: 'Workflows', exact: true }).click()
+  await page.getByRole('button', { name: /The main branch check is failing/ }).click()
+
+  await expect(
+    page.getByRole('heading', { name: 'The main branch check is failing' }),
+  ).toBeVisible()
+  await expect(
+    page.getByRole('region', { name: 'Finding details' }).getByText(/3 failed runs in a row/),
+  ).toBeVisible()
+})
+
 test('keeps the dashboard and connection dialog keyboard and contrast accessible', async ({
   page,
 }) => {
