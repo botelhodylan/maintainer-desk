@@ -176,9 +176,11 @@ describe('Maintainer Desk workspace', () => {
     ).toBeInTheDocument()
     expect(
       screen.getByText(
-        /Contents, Actions, Checks, Issues, Pull requests, Dependabot alerts, and Code scanning alerts/,
+        /Contents, Actions, Issues, Pull requests, Dependabot alerts, and Code scanning alerts/,
       ),
     ).toBeInTheDocument()
+    expect(screen.getByText(/If GitHub’s token form offers Checks: read/)).toBeInTheDocument()
+    expect(screen.getByText(/label check-run coverage unavailable/)).toBeInTheDocument()
     expect(screen.getByText(/Optional: Secret scanning alerts: read/)).toBeInTheDocument()
     expect(screen.getByText(/response can contain matched secret values/)).toBeInTheDocument()
     expect(screen.getByRole('checkbox', { name: /Remember me/ })).toBeEnabled()

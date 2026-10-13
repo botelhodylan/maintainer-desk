@@ -146,8 +146,11 @@ export default function ConnectionDialog({
                 <strong>Fine-grained personal access token</strong>
                 <p>
                   Select only the repositories you want to inspect. Grant read-only access to
-                  Contents, Actions, Checks, Issues, Pull requests, Dependabot alerts, and Code
-                  scanning alerts. Metadata is included automatically.
+                  Contents, Actions, Issues, Pull requests, Dependabot alerts, and Code scanning
+                  alerts. Metadata is included automatically. If GitHub’s token form offers Checks:
+                  read, grant it for check-run findings; if it does not, continue without it and
+                  Maintainer Desk will label check-run coverage unavailable. Do not widen access to
+                  work around it.
                 </p>
                 <p>
                   Optional: Secret scanning alerts: read (repository administrator required). GitHub
