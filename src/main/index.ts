@@ -1,11 +1,13 @@
-import { app, BrowserWindow, ipcMain, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
 import { join } from 'node:path'
 import {
   createGitHubClient,
   createRemediationPullRequest,
   getAccount,
+  isRateLimitFailure,
   listRepositories,
   scanRepository,
+  verifyAuthenticatedAccount,
 } from '../core/github'
 import {
   findingSchema,
@@ -16,6 +18,10 @@ import {
   type ScanResult,
 } from '../core/types'
 import {
+  removeRegistryDerivedFindings,
+  type DependencyRegistryFetch,
+} from '../core/dependencyFreshness'
+import {
   clearSnapshot,
   forgetRememberedToken,
   getRememberMeAvailability,
@@ -24,17 +30,23 @@ import {
   storeRememberedToken,
   writeSnapshot,
 } from './persistence'
+import { restoreRememberedSession } from './restoreSession'
 
 const MAX_SELECTED_REPOSITORIES = 25
 let mainWindow: BrowserWindow | null = null
 let activeToken: string | null = null
 let activeAccount: AppState['account'] = null
 let rememberedToken = false
+let rememberedTokenIssue: AppState['rememberedTokenIssue'] = null
+let snapshotStorage: AppState['snapshotStorage'] = 'session-only'
+let activeRegistryLookup: AbortController | null = null
+let snapshotWriteQueue: Promise<void> = Promise.resolve()
 let snapshot: LocalSnapshot = {
   repositories: [],
   selectedRepositoryIds: [],
   findings: [],
   lastScanAt: null,
+  registryChecksEnabled: false,
 }
 
 const rendererUrl = process.env.ELECTRON_RENDERER_URL
@@ -68,11 +80,17 @@ function safeGitHubError(error: unknown): string {
     typeof error === 'object' && error !== null && 'status' in error
       ? Number((error as { status: number }).status)
       : 0
+  if (isRateLimitFailure(error))
+    return 'GitHub rate-limited this request. Wait for its cooldown to pass, then try again.'
   if (status === 401) return 'GitHub rejected this token. Check that it is current, then try again.'
   if (status === 403)
     return 'GitHub denied access. Confirm the token’s selected repositories and read permissions.'
   if (status === 404) return 'GitHub could not find a repository available to this token.'
-  if (status === 429) return 'GitHub rate-limited this request. Wait a bit, then try again.'
+  if (
+    error instanceof Error &&
+    error.message === 'OS secure storage is unavailable. The token was not saved.'
+  )
+    return 'GitHub verified the token, but secure storage became unavailable. Turn off Remember me and try again; the token was not saved.'
   return 'Could not connect to GitHub. Check the network and token, then try again.'
 }
 
@@ -126,8 +144,19 @@ async function openGitHubUrl(url: string): Promise<boolean> {
   }
 }
 
-async function persistSnapshot(): Promise<void> {
-  await writeSnapshot(snapshot)
+function persistSnapshot(): Promise<void> {
+  const candidate = snapshot
+  const write = async () => {
+    try {
+      const persisted = await writeSnapshot(candidate)
+      if (persisted) snapshotStorage = 'secure'
+      else if (snapshotStorage !== 'legacy-plaintext') snapshotStorage = 'session-only'
+    } catch {
+      if (snapshotStorage !== 'legacy-plaintext') snapshotStorage = 'session-only'
+    }
+  }
+  snapshotWriteQueue = snapshotWriteQueue.then(write, write)
+  return snapshotWriteQueue
 }
 
 function sortRepositories(repositories: Repository[]): Repository[] {
@@ -143,7 +172,9 @@ function registerIpc(): void {
       account: activeAccount,
       connected: Boolean(activeToken),
       rememberedToken,
+      rememberedTokenIssue,
       canRemember,
+      snapshotStorage,
       snapshot,
     } satisfies AppState
   })
@@ -168,6 +199,7 @@ function registerIpc(): void {
         activeToken = token
         activeAccount = account
         rememberedToken = input.rememberMe
+        rememberedTokenIssue = null
         const availableIds = new Set(repositories.map((repository) => repository.id))
         const selectedRepositoryIds = snapshot.selectedRepositoryIds.filter((id) =>
           availableIds.has(id),
@@ -197,6 +229,44 @@ function registerIpc(): void {
     await persistSnapshot()
   })
 
+  register(
+    'maintainer-desk:set-registry-checks-enabled',
+    async (_event, input: { enabled: boolean; confirmed: boolean }) => {
+      const enabled = input?.enabled === true
+      if (enabled && !snapshot.registryChecksEnabled) {
+        if (input?.confirmed !== true || !mainWindow) return false
+        const result = await dialog.showMessageBox(mainWindow, {
+          type: 'warning',
+          title: 'Enable public npm registry checks?',
+          message:
+            'Direct dependency names from supported npm lockfiles will be sent to registry.npmjs.org.',
+          detail:
+            'Maintainer Desk compares checked-in npm lockfile versions locally. It sends package names only; it does not send package versions, repository names, source files, or your GitHub token. npm can see your network address and request times. Internal package names can be confidential. Turn this setting off at any time; existing registry findings will be removed.',
+          buttons: ['Enable checks', 'Cancel'],
+          defaultId: 1,
+          cancelId: 1,
+          noLink: true,
+        })
+        if (result.response !== 0) return false
+      }
+      if (!enabled) {
+        activeRegistryLookup?.abort()
+        activeRegistryLookup = null
+      }
+      snapshot = {
+        ...snapshot,
+        registryChecksEnabled: enabled,
+        ...(enabled
+          ? {}
+          : {
+              findings: removeRegistryDerivedFindings(snapshot.findings),
+            }),
+      }
+      await persistSnapshot()
+      return snapshot.registryChecksEnabled
+    },
+  )
+
   register('maintainer-desk:scan', async (): Promise<ScanResult> => {
     if (!activeToken)
       return {
@@ -221,18 +291,40 @@ function registerIpc(): void {
 
     const client = createGitHubClient(activeToken)
     const accountLogin = activeAccount?.login ?? null
+    const registryChecksEnabledAtStart = snapshot.registryChecksEnabled
+    if (activeRegistryLookup) activeRegistryLookup.abort()
+    const registryController = registryChecksEnabledAtStart ? new AbortController() : null
+    activeRegistryLookup = registryController
+    const registryFetch: DependencyRegistryFetch | undefined = registryController
+      ? (input, init) =>
+          fetch(input, {
+            ...init,
+            signal: init?.signal
+              ? AbortSignal.any([registryController.signal, init.signal])
+              : registryController.signal,
+          })
+      : undefined
     const collected: Finding[] = []
     let nextIndex = 0
     const worker = async () => {
       while (nextIndex < repositories.length) {
         const repository = repositories[nextIndex++]
-        collected.push(...(await scanRepository(client, repository, accountLogin)))
+        collected.push(
+          ...(await scanRepository(client, repository, accountLogin, new Date(), {
+            registryChecksEnabled: registryChecksEnabledAtStart,
+            registryFetch,
+          })),
+        )
       }
     }
     try {
       await Promise.all(Array.from({ length: Math.min(3, repositories.length) }, () => worker()))
       const scannedAt = new Date().toISOString()
-      const validFindings = findingSchema.array().parse(collected)
+      const parsedFindings = findingSchema.array().parse(collected)
+      const validFindings =
+        snapshot.registryChecksEnabled === registryChecksEnabledAtStart
+          ? parsedFindings
+          : removeRegistryDerivedFindings(parsedFindings)
       snapshot = {
         ...snapshot,
         findings: [
@@ -256,6 +348,8 @@ function registerIpc(): void {
         scannedAt: new Date().toISOString(),
         error: 'The scan stopped unexpectedly. Check your connection and try again.',
       }
+    } finally {
+      if (activeRegistryLookup === registryController) activeRegistryLookup = null
     }
   })
 
@@ -294,32 +388,48 @@ function registerIpc(): void {
   )
 
   register('maintainer-desk:disconnect', async () => {
+    activeRegistryLookup?.abort()
+    activeRegistryLookup = null
     activeToken = null
     activeAccount = null
     rememberedToken = false
+    rememberedTokenIssue = null
     await forgetRememberedToken()
   })
 
   register('maintainer-desk:clear-local-data', async () => {
-    snapshot = { repositories: [], selectedRepositoryIds: [], findings: [], lastScanAt: null }
+    activeRegistryLookup?.abort()
+    activeRegistryLookup = null
+    snapshot = {
+      repositories: [],
+      selectedRepositoryIds: [],
+      findings: [],
+      lastScanAt: null,
+      registryChecksEnabled: false,
+    }
     await clearSnapshot()
     await forgetRememberedToken()
     activeToken = null
     activeAccount = null
     rememberedToken = false
+    rememberedTokenIssue = null
+    snapshotStorage = (await getRememberMeAvailability()) ? 'secure' : 'session-only'
   })
 
   register('maintainer-desk:open-external', async (_event, url: string) => openGitHubUrl(url))
 }
 
 app.whenReady().then(async () => {
-  snapshot = await readSnapshot()
-  const token = await loadRememberedToken()
-  if (token) {
-    activeToken = token
-    rememberedToken = true
-    activeAccount = await getAccount(createGitHubClient(token))
-  }
+  const storedSnapshot = await readSnapshot()
+  snapshot = storedSnapshot.snapshot
+  snapshotStorage = storedSnapshot.storageStatus
+  const restoredSession = await restoreRememberedSession(await loadRememberedToken(), (token) =>
+    verifyAuthenticatedAccount(createGitHubClient(token)),
+  )
+  activeToken = restoredSession.activeToken
+  activeAccount = restoredSession.activeAccount
+  rememberedToken = restoredSession.rememberedToken
+  rememberedTokenIssue = restoredSession.rememberedTokenIssue
   registerIpc()
   makeWindow()
   app.on('activate', () => {
@@ -332,5 +442,7 @@ app.on('window-all-closed', () => {
 })
 
 app.on('before-quit', () => {
+  activeRegistryLookup?.abort()
+  activeRegistryLookup = null
   activeToken = null
 })

@@ -6,6 +6,8 @@ const api: MaintainerDeskApi = {
   connect: (input) => ipcRenderer.invoke('maintainer-desk:connect', input),
   selectRepositories: (repositoryIds) =>
     ipcRenderer.invoke('maintainer-desk:select-repositories', repositoryIds),
+  setRegistryChecksEnabled: (input) =>
+    ipcRenderer.invoke('maintainer-desk:set-registry-checks-enabled', input),
   scan: () => ipcRenderer.invoke('maintainer-desk:scan'),
   createPullRequest: (input) => ipcRenderer.invoke('maintainer-desk:create-pr', input),
   disconnect: () => ipcRenderer.invoke('maintainer-desk:disconnect'),

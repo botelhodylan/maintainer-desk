@@ -40,6 +40,16 @@ export default function FindingDetail({
       <p className="detail-repository">{finding.repositoryName}</p>
       <h2>{finding.title}</h2>
       <p className="detail-summary">{finding.summary}</p>
+      {finding.coverageIssue && (
+        <p className={`coverage-detail coverage-detail--${finding.coverageIssue}`} role="status">
+          <strong>Scan coverage is incomplete.</strong>{' '}
+          {finding.coverageIssue === 'rate-limited'
+            ? 'GitHub rate-limited this request. Wait for the cooldown, then scan again.'
+            : finding.coverageIssue === 'limited'
+              ? 'Some repository evidence could not be fully analyzed. Review it manually.'
+              : 'This result could not be read. Check repository permissions or connectivity, then scan again.'}
+        </p>
+      )}
 
       <div className="detail-facts">
         <div>

@@ -1,0 +1,91 @@
+# Maintainer Desk 1.0 acceptance test plan
+
+Run these checks on the release candidate after the code is merged and before publishing `v1.0.0`. Use throwaway repositories with synthetic content. Do not put access tokens, private repository names, issue titles, or source code in screenshots or test notes.
+
+## Record the run
+
+For each test, record the app version, commit SHA, date, operating system and version, pass/fail result, and a redacted evidence path. Keep private-repository evidence local. Record follow-up issue numbers without copying private content into the public issue.
+
+## GitHub access and scan evidence
+
+Use a fine-grained personal access token restricted to the sandbox repository and the read permissions listed in the [setup guide](../README.md#connect-github).
+Secret-scanning alert reads also require the token owner to be an administrator of the repository or its organization. Use only a non-functional synthetic credential in the disposable sandbox; never seed a working secret.
+
+1. Connect with access to one sandbox repository and confirm the picker does not offer repositories outside the token's selection.
+2. Select a private sandbox repository, scan it, and confirm findings link to the expected repository and file, issue, check, workflow, or alert evidence.
+3. Seed synthetic fixtures for a failed workflow/check, a missing project document, a stale unanswered issue, an open dependency update pull request, and an open secret-scanning alert. Confirm a failure in one workflow remains visible when another workflow succeeds, a newer success clears an older failure for that workflow, and a full 100-run window is marked incomplete. Verify the secret alert shows only its type and location, never its matched value.
+4. Repeat with one required read permission removed. Confirm affected coverage is labeled unavailable or incomplete, never healthy; restore the permission and rescan.
+5. Disable code scanning on a fixture repository, then scan it. Confirm the UI explains that code-scanning evidence is unavailable rather than reporting a clean result.
+6. Inspect the local snapshot after scanning. Confirm it contains derived findings but not issue/comment bodies, matched secret values, or a copy of repository source files.
+
+## Optional npm registry checks
+
+1. Confirm checks start off, declining the first native consent prompt keeps them off, and a scan makes no npm registry requests.
+2. Enable checks for a sandbox repository with a supported root lockfile. Confirm requests go only to `registry.npmjs.org` and contain package names but no installed versions, repository name, source, or GitHub token.
+3. Confirm the app compares versions locally, reports workspace, unsupported, or custom registry entries as incomplete, and never treats failed lookups as current.
+4. Disable checks during a scan. Confirm outstanding requests are cancelled, registry findings are removed, and GitHub dependency alerts and update pull requests remain.
+
+## Optional pull-request creation
+
+Use a separate sandbox repository and a separate one-time token with only the required write permissions.
+
+1. Review a supported fix and its complete local diff. Cancel once and confirm GitHub is unchanged.
+2. Repeat, confirm explicitly, and verify the app creates only the expected branch and pull request.
+3. Confirm the write token is not remembered, the PR is not merged automatically, and the created PR links to the reviewed changes.
+
+## Session and local-data behavior
+
+Run on every supported operating system.
+
+1. Connect with Remember me unchecked. Restart the app; confirm it opens without an authenticated session while the local snapshot remains available.
+2. Connect with Remember me enabled. Restart the app; confirm the saved token is verified with GitHub before restoring the session.
+3. Disconnect. Confirm the token is forgotten while the cached snapshot remains visible offline.
+4. Reconnect, then revoke the token at GitHub and restart. Confirm the app stays offline, offers reconnection, and preserves the snapshot.
+5. Use Clear local data and confirm the prompt. Confirm the repository list, findings, selection, and remembered token are removed. Cancel once and confirm the data remains.
+6. Where the platform permits, make its secure credential store unavailable. Confirm Remember me cannot be enabled or saved, the failure is explained, and a session-only connection remains possible.
+
+## Install, upgrade, launch, and remove
+
+Download the release-candidate installers from the draft GitHub Release or tagged GitHub Actions artifacts, verify `SHA256SUMS.txt`, and test on clean machines or clean user accounts. Keep stable releases in draft state until every gate is complete and recorded.
+
+| Platform | Install and launch                                                                                                     | Upgrade or replace                                                                                                           | Remove and observe                                                                                                                       |
+| -------- | ---------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| Windows  | Run the NSIS installer and record the exact SmartScreen or signing warning. Launch the app and connect to the sandbox. | Install a newer release-candidate build over the previous one; confirm the app launches and expected local data is readable. | Uninstall, then record whether app data and OS-stored credentials remain. Reinstall and use Clear local data to verify deletion.         |
+| macOS    | Mount the DMG, install the app, record the exact Gatekeeper warning, and launch it.                                    | Replace the installed app with a newer release-candidate build; confirm it launches and expected local data is readable.     | Remove the app, then record whether app data and Keychain credentials remain. Reinstall and use Clear local data to verify deletion.     |
+| Linux    | Mark the AppImage executable and launch it. Test with a supported secure keyring and with secure storage unavailable.  | Replace the AppImage with a newer release-candidate build; confirm it launches and expected local data is readable.          | Remove the AppImage, then record whether app data and keyring credentials remain. Reinstall and use Clear local data to verify deletion. |
+
+Do not tell users to bypass an unexpected operating-system warning. Update the troubleshooting guide with the exact warning and checksum steps observed for each platform.
+
+## Visual regression pipeline
+
+1. Configure `CHROMATIC_PROJECT_TOKEN` as a GitHub Actions repository secret.
+2. Open a pull request that changes a Storybook component and confirm the workflow runs Chromatic rather than reporting that it was skipped.
+3. Review the captured visual changes. Confirm that the same pull request's Playwright interaction and accessibility checks pass; resolve unexpected changes before merge.
+
+## Maintainer beta
+
+Ask a small group of maintainers who did not build the app to use the release candidate with repositories they choose. Collect answers without requesting private repository names or contents:
+
+- Can they identify the highest-priority action and find its supporting evidence?
+- Are any findings false, duplicate, confusing, or missing a safe next step?
+- Do they understand which repository data stays on their device, which GitHub permissions are needed, and what Remember me stores?
+- Can they tell the difference between Disconnect and Clear local data?
+- Do they understand that pull-request creation is optional, separately authorized, reviewed before writing, and never merged automatically?
+
+Fix safety, privacy, or misleading-finding problems before stable release. Add other beta findings to public issues only after removing private repository details.
+
+## Sign-off
+
+Link each result to redacted evidence or a follow-up issue. Keep a gate open if the test was skipped, run only with mocks, or produced ambiguous evidence.
+
+| Gate                                          | Result  | Evidence or issue |
+| --------------------------------------------- | ------- | ----------------- |
+| Chromatic run and visual review               | Pending |                   |
+| Private-repository permissions and scan       | Pending |                   |
+| Partial permission and unavailable coverage   | Pending |                   |
+| Optional pull-request creation                | Pending |                   |
+| Remember me and secure-store failure          | Pending |                   |
+| Windows install, upgrade, launch, and removal | Pending |                   |
+| macOS install, upgrade, launch, and removal   | Pending |                   |
+| Linux install, upgrade, launch, and removal   | Pending |                   |
+| Maintainer beta feedback and follow-ups       | Pending |                   |

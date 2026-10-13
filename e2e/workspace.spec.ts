@@ -40,16 +40,34 @@ test.beforeEach(async ({ page }) => {
         explanation: 'Review this sample guide.',
       },
     }
+    const coverageFinding: Finding = {
+      id: 'live-workflow-coverage',
+      repositoryId: repository.id,
+      repositoryName: 'example-org/docs-site',
+      category: 'workflows',
+      severity: 'info',
+      title: 'GitHub rate-limited some workflow files',
+      summary: 'Workflow evidence is incomplete because GitHub temporarily rate-limited the scan.',
+      observedAt: '2026-10-12T12:00:00.000Z',
+      rationale: 'Incomplete evidence is not a healthy check result.',
+      recommendedAction: 'Wait for the cooldown, then scan again.',
+      confidence: 'high',
+      coverageIssue: 'rate-limited',
+      evidence: [{ label: 'Workflow files', detail: 'Some workflow files could not be read.' }],
+    }
     const state: AppState = {
       account: { login: 'maintainer', avatarUrl: '' },
       connected: false,
       rememberedToken: false,
+      rememberedTokenIssue: null,
       canRemember: true,
+      snapshotStorage: 'secure',
       snapshot: {
         repositories: [],
         selectedRepositoryIds: [],
         findings: [],
         lastScanAt: null as string | null,
+        registryChecksEnabled: false,
       },
     }
     window.maintainerDesk = {
@@ -62,11 +80,20 @@ test.beforeEach(async ({ page }) => {
       selectRepositories: async (ids: string[]) => {
         state.snapshot.selectedRepositoryIds = ids
       },
+      setRegistryChecksEnabled: async ({ enabled }) => {
+        state.snapshot.registryChecksEnabled = enabled
+        return enabled
+      },
       scan: async () => {
-        const scannedAt = '2026-10-12T12:01:00.000Z'
-        state.snapshot.findings = [finding]
+        const scannedAt = new Date().toISOString()
+        state.snapshot.findings = [finding, coverageFinding]
         state.snapshot.lastScanAt = scannedAt
-        return { ok: true, findings: [finding], scannedRepositoryIds: [repository.id], scannedAt }
+        return {
+          ok: true,
+          findings: [finding, coverageFinding],
+          scannedRepositoryIds: [repository.id],
+          scannedAt,
+        }
       },
       createPullRequest: async () => ({
         ok: true,
@@ -82,6 +109,7 @@ test.beforeEach(async ({ page }) => {
           selectedRepositoryIds: [],
           findings: [],
           lastScanAt: null,
+          registryChecksEnabled: false,
         }
       },
       openExternal: async () => true,
@@ -103,12 +131,77 @@ test('connects, selects one repository, scans, and inspects an evidence-backed f
   await expect(page.getByRole('button', { name: 'Scan selected' })).toBeEnabled()
   await page.getByRole('button', { name: 'Scan selected' }).click()
   await expect(page.getByRole('heading', { name: 'Add a CONTRIBUTING.md' })).toBeVisible()
+  const coverageStatus = page.getByRole('status', { name: 'Scan coverage status' })
+  await expect(coverageStatus).toContainText('Some results are incomplete')
+  await expect(coverageStatus).toContainText('GitHub rate-limited some requests')
+  await expect(coverageStatus).toContainText('Wait for the cooldown')
+  const partialScanAudit = await new AxeBuilder({ page }).analyze()
+  expect(partialScanAudit.violations).toEqual([])
+  await coverageStatus.getByRole('button', { name: 'Review checks' }).click()
+  await expect(
+    page.getByRole('heading', { name: 'GitHub rate-limited some workflow files' }),
+  ).toBeVisible()
+  await page.getByRole('button', { name: 'All signals' }).click()
+  await page.getByRole('button', { name: /Add a CONTRIBUTING\.md/ }).click()
+  await expect(page.getByRole('heading', { name: 'Add a CONTRIBUTING.md' })).toBeVisible()
   await page.getByRole('button', { name: 'Review local fix' }).click()
   await expect(page.getByRole('dialog', { name: 'Review the suggested change' })).toBeVisible()
   await expect(page.getByText('Review this sample guide.')).toBeVisible()
   await page.getByRole('button', { name: /Continue to pull request/ }).click()
   await expect(page.getByRole('dialog', { name: 'Open a pull request' })).toBeVisible()
   await expect(page.getByText(/separate one-time token/)).toBeVisible()
+})
+
+test('keeps public npm registry requests off until the setting is enabled', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+
+  const setting = page.getByRole('switch', { name: 'Public npm registry checks' })
+  await expect(setting).toHaveAttribute('aria-checked', 'false')
+  await expect(page.getByText('OFF · no registry requests')).toBeVisible()
+  await setting.click()
+  await expect(setting).toHaveAttribute('aria-checked', 'true')
+  await expect(page.getByText('ON · npm requests enabled')).toBeVisible()
+  await setting.click()
+  await expect(setting).toHaveAttribute('aria-checked', 'false')
+  await page.setViewportSize({ width: 820, height: 760 })
+  await expect(setting).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+    true,
+  )
+})
+
+test('explains secret-scanning alerts without showing a matched secret value', async ({ page }) => {
+  await page.goto('/')
+  await expect(page.getByText('Sample workspace')).toBeVisible()
+  await page.getByRole('button', { name: 'Security', exact: true }).click()
+  await page.getByRole('button', { name: /An active GitHub token may be exposed/ }).click()
+
+  await expect(
+    page.getByRole('heading', { name: 'An active GitHub token may be exposed' }),
+  ).toBeVisible()
+  await expect(page.getByText('active · config/settings.ts:28')).toBeVisible()
+  await expect(
+    page
+      .getByRole('region', { name: 'Finding details' })
+      .getByText(/matched value is not shown or saved/),
+  ).toBeVisible()
+  const securityFindingAudit = await new AxeBuilder({ page }).analyze()
+  expect(securityFindingAudit.violations).toEqual([])
+})
+
+test('lets maintainers review a failed workflow from the workflow filter', async ({ page }) => {
+  await page.goto('/')
+  await expect(page.getByText('Sample workspace')).toBeVisible()
+  await page.getByRole('button', { name: 'Workflows', exact: true }).click()
+  await page.getByRole('button', { name: /The main branch check is failing/ }).click()
+
+  await expect(
+    page.getByRole('heading', { name: 'The main branch check is failing' }),
+  ).toBeVisible()
+  await expect(
+    page.getByRole('region', { name: 'Finding details' }).getByText(/3 failed runs in a row/),
+  ).toBeVisible()
 })
 
 test('keeps the dashboard and connection dialog keyboard and contrast accessible', async ({

@@ -39,8 +39,10 @@ When maintaining one or more GitHub repositories, users want to see what deserve
 
 - Cross-platform desktop dashboard for Windows, macOS, and Linux.
 - Multi-repository overview and a prioritized action queue.
-- Signals for workflow failures, dependency/security findings, missing project documentation, and existing code-quality checks.
+- Signals for workflow failures, dependency/security findings (including secret-scanning alerts), missing project documentation, and existing code-quality checks.
+- Optional direct npm freshness checks for `package-lock.json`, `npm-shrinkwrap.json`, and `pnpm-lock.yaml`; package names are disclosed before requests and versions are compared locally.
 - Read open issue data and comments to surface stale or unanswered conversations with links to the original thread.
+- Suggest optional pull requests for a starter contribution guide and weekly Dependabot configuration when supported files are detected.
 - Show evidence, freshness, severity, confidence, and a suggested action for each finding.
 - Local persistence for derived findings and preferences, with clear cache deletion controls.
 - Optional “Remember me” using the operating system credential store.
@@ -57,7 +59,7 @@ When maintaining one or more GitHub repositories, users want to see what deserve
 
 ## Privacy and retention
 
-GitHub API requests go directly from the desktop app to GitHub. Repository file contents and issue/comment text are processed locally and are not sent to a Maintainer Desk server. Keep only the derived data needed to render findings and local history. The user can clear repository data and disconnect at any time. Credentials remain session-only by default; “Remember me” is opt-in and uses OS-backed secure storage. If the OS secure store is unavailable, do not save credentials.
+GitHub API requests go directly from the desktop app to GitHub. Repository file contents and issue/comment text are processed locally and are not sent to a Maintainer Desk server. Optional npm lookups are off by default; after a separate confirmation, direct package names are sent to npm's public registry while installed versions are compared locally. The registry sees the device network address and request times. Keep only the derived data needed to render findings and local history. The user can clear repository data and disconnect at any time. Credentials remain session-only by default; “Remember me” is opt-in and uses OS-backed secure storage. If the OS secure store is unavailable, do not save credentials.
 
 ## Success measures
 

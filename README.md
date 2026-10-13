@@ -20,18 +20,20 @@ Maintainers often inspect Actions, Dependabot, checks, repository files, and iss
 
 ## What it checks
 
-| Area          | Current signal                                                                                                                      |
-| ------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| Workflows     | Failed recent runs plus static checks for mutable action references, write-all permissions, and risky pull_request_target patterns. |
-| Security      | Open GitHub Dependabot alerts, with severity from the advisory.                                                                     |
-| Dependencies  | Open Dependabot or Renovate update pull requests waiting for review.                                                                |
-| Documentation | Missing root README, CONTRIBUTING guide, or license file.                                                                           |
-| Code quality  | Failed GitHub check runs on the default branch.                                                                                     |
-| Issues        | Older open issues whose latest visible comment may be waiting for a maintainer response.                                            |
+| Area          | Current signal                                                                                                                                                                                                        |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Workflows     | Latest completed run per workflow on the default branch, plus static checks for mutable action references, write-all permissions, and risky pull_request_target patterns. A full 100-run window is marked incomplete. |
+| Security      | Open Dependabot, code scanning, and secret scanning alerts, with GitHub-provided severity where available.                                                                                                            |
+| Dependencies  | Open Dependabot or Renovate update pull requests, an optional weekly Dependabot setup suggestion, and default-off npm freshness checks for supported root lockfiles.                                                  |
+| Documentation | Missing root README, CONTRIBUTING guide, or license file.                                                                                                                                                             |
+| Code quality  | Failed GitHub check runs on the default branch.                                                                                                                                                                       |
+| Issues        | Older open issues whose latest visible comment may be waiting for a maintainer response.                                                                                                                              |
 
-An unavailable API area is labeled **could not be read**. Maintainer Desk does not treat missing permissions as a clean result. Prioritization is deterministic and visible: severity, evidence confidence, then issue age.
+An unavailable, rate-limited, or partially analyzed area is labeled **incomplete**. Maintainer Desk does not treat missing permissions or unknown evidence as a clean result. Prioritization is deterministic and visible: severity, evidence confidence, then issue age.
 
 Workflow definitions are parsed locally as data and are never executed. The audit reviews at most 20 YAML workflow files per repository, up to 256 KB each. Findings keep the rule and file path, not the workflow contents; files beyond those limits or unavailable files are explicitly marked as incomplete.
+
+Direct npm version checks are optional and off by default. After enabling them in Settings and confirming the disclosure, Maintainer Desk sends supported root-level direct package names to the public npm registry and compares returned versions on your device. Workspace lockfiles are marked incomplete. Package names can be confidential; the registry can see your network address and request times. Other ecosystems continue to use Dependabot and Renovate signals.
 
 ## Try the sample workspace
 
@@ -48,8 +50,11 @@ Create a fine-grained personal access token limited to the repositories you want
 - Issues
 - Pull requests
 - Dependabot alerts
+- Code scanning alerts
 
-Metadata is included automatically by GitHub. Maintainer Desk keeps the token in the Electron main process for the current session. **Remember me** is optional and appears only when operating-system secure credential storage is available.
+Metadata is included automatically by GitHub. Maintainer Desk keeps the token in the Electron main process for the current session and encrypts local snapshots with OS-backed secure storage. **Remember me** is optional; if secure storage is unavailable, new snapshots stay in memory instead of being written to disk.
+
+For secret-scanning coverage, optionally grant **Secret scanning alerts: read**. GitHub requires the token owner to be an administrator of the repository or its organization, and may not provide this alert endpoint for public repositories or repositories where secret scanning is disabled. Maintainer Desk labels unavailable coverage instead of reporting a clean result. The response may contain a matched secret value; Maintainer Desk discards it and never shows or saves it.
 
 To open a pull request, review the local preview and then paste a separate one-time token with **Contents: read and write** and **Pull requests: read and write** for that repository. Maintainer Desk does not save this token or merge the pull request.
 
@@ -96,6 +101,10 @@ The package commands target the current platform. GitHub Actions checks packagin
 - [Product context](docs/PRODUCT_CONTEXT.md)
 - [Implementation plan](docs/IMPLEMENTATION_PLAN.md)
 - [Security and privacy](docs/SECURITY_AND_PRIVACY.md)
+- [Troubleshooting](docs/TROUBLESHOOTING.md)
+- [1.0 release checklist](docs/V1_RELEASE_CHECKLIST.md)
+- [1.0 acceptance test plan](docs/V1_ACCEPTANCE_TEST_PLAN.md)
+- [Pull request and release process](docs/RELEASE_PROCESS.md)
 - [Design system](DESIGN.md)
 - [Contributing](CONTRIBUTING.md)
 - [Security reporting](SECURITY.md)

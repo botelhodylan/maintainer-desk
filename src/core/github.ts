@@ -1,12 +1,26 @@
 import { Octokit } from '@octokit/rest'
 import { randomUUID } from 'node:crypto'
 import type { Finding, GitHubAccount, PullRequestResult, Repository } from './types'
+import { createDependabotConfig, detectDependabotEcosystems } from './dependabotConfig'
+import {
+  auditNpmDependencies,
+  dependencyManifestExists,
+  npmDependencyManifestExists,
+  otherEcosystemCoverageFinding,
+  otherEcosystemDependencyManifestExists,
+  registryChecksDisabledFinding,
+  registryChecksUnavailableFinding,
+  registryLockfilePaths,
+  type DependencyRegistryFetch,
+} from './dependencyFreshness'
 import { auditWorkflowYaml } from './workflowAudit'
 
 const API_VERSION = '2022-11-28'
 const MAX_REPOSITORIES = 500
 const MAX_OPEN_ISSUES = 20
 const MAX_ISSUE_THREADS_TO_READ = 8
+const MAX_SECRET_SCANNING_ALERTS = 20
+const MAX_WORKFLOW_RUNS = 100
 const MAX_WORKFLOW_FILES = 20
 const MAX_WORKFLOW_FILE_BYTES = 256 * 1024
 const THREE_DAYS = 3 * 24 * 60 * 60 * 1000
@@ -26,10 +40,14 @@ export function createGitHubClient(token: string): GitHubClient {
   })
 }
 
+export async function verifyAuthenticatedAccount(client: GitHubClient): Promise<GitHubAccount> {
+  const { data } = await client.rest.users.getAuthenticated()
+  return { login: data.login, avatarUrl: data.avatar_url }
+}
+
 export async function getAccount(client: GitHubClient): Promise<GitHubAccount | null> {
   try {
-    const { data } = await client.rest.users.getAuthenticated()
-    return { login: data.login, avatarUrl: data.avatar_url }
+    return await verifyAuthenticatedAccount(client)
   } catch {
     // Account metadata is helpful for the UI, but repository access does not depend on it.
     return null
@@ -72,10 +90,42 @@ function isPermissionFailure(error: unknown): boolean {
   )
 }
 
+export function isRateLimitFailure(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null || !('status' in error)) return false
+  const status = Number((error as { status?: number }).status)
+  if (status !== 403 && status !== 429) return false
+
+  const response = 'response' in error ? (error as { response?: unknown }).response : undefined
+  const responseHeaders =
+    typeof response === 'object' && response !== null && 'headers' in response
+      ? (response as { headers?: unknown }).headers
+      : undefined
+  const directHeaders = 'headers' in error ? (error as { headers?: unknown }).headers : undefined
+  const headerSource = responseHeaders ?? directHeaders
+  const headers =
+    typeof headerSource === 'object' && headerSource !== null
+      ? (headerSource as Record<string, unknown>)
+      : {}
+  const message =
+    'message' in error && typeof (error as { message?: unknown }).message === 'string'
+      ? (error as { message: string }).message
+      : ''
+
+  const remaining = headers['x-ratelimit-remaining'] ?? headers['X-RateLimit-Remaining']
+  const retryAfter = headers['retry-after'] ?? headers['Retry-After']
+  return (
+    status === 429 ||
+    String(remaining) === '0' ||
+    retryAfter !== undefined ||
+    /rate limit exceeded|secondary rate limit/i.test(message)
+  )
+}
+
 function unavailableFinding(
   repo: Repository,
   category: Finding['category'],
   message: string,
+  coverageIssue: NonNullable<Finding['coverageIssue']> = 'unavailable',
 ): Finding {
   const now = new Date().toISOString()
   const sectionName = {
@@ -92,36 +142,75 @@ function unavailableFinding(
     repositoryName: `${repo.owner}/${repo.name}`,
     category,
     severity: 'info',
-    title: `${sectionName} could not be read`,
+    title:
+      coverageIssue === 'rate-limited'
+        ? `${sectionName} were rate-limited`
+        : coverageIssue === 'limited'
+          ? `${sectionName} are only partially available`
+          : `${sectionName} could not be read`,
     summary: message,
     observedAt: now,
     sourceUrl: repo.htmlUrl,
     rationale:
-      'The available GitHub evidence is incomplete, so this area is marked unavailable rather than healthy.',
+      coverageIssue === 'rate-limited'
+        ? 'GitHub temporarily limited these requests, so this area is marked incomplete rather than healthy.'
+        : 'The available GitHub evidence is incomplete, so this area is marked unavailable rather than healthy.',
     recommendedAction:
-      'Check this token’s selected-repository access and read permissions, then scan again.',
+      coverageIssue === 'rate-limited'
+        ? 'Wait for GitHub’s rate-limit cooldown to pass, then scan again.'
+        : 'Check this token’s selected-repository access and read permissions, then scan again.',
     confidence: 'high',
+    coverageIssue,
     evidence: [
       {
-        label: 'Access status',
-        detail: 'GitHub did not provide this data to the current read-only connection.',
+        label: coverageIssue === 'rate-limited' ? 'Rate-limit status' : 'Access status',
+        detail:
+          coverageIssue === 'rate-limited'
+            ? 'GitHub temporarily limited API requests. Raw response details are not retained.'
+            : 'GitHub did not provide this data to the current read-only connection.',
       },
     ],
   }
 }
 
-async function safely<T>(
-  request: () => Promise<T>,
-): Promise<{ value?: T; failed: boolean; forbidden: boolean; status?: number }> {
+async function safely<T>(request: () => Promise<T>): Promise<{
+  value?: T
+  failed: boolean
+  forbidden: boolean
+  rateLimited: boolean
+  status?: number
+}> {
   try {
-    return { value: await request(), failed: false, forbidden: false }
+    return { value: await request(), failed: false, forbidden: false, rateLimited: false }
   } catch (error) {
     const status =
       typeof error === 'object' && error !== null && 'status' in error
         ? Number((error as { status: number }).status)
         : undefined
-    return { failed: true, forbidden: isPermissionFailure(error), status }
+    const rateLimited = isRateLimitFailure(error)
+    return {
+      failed: true,
+      forbidden: !rateLimited && isPermissionFailure(error),
+      rateLimited,
+      status,
+    }
   }
+}
+
+function coverageIssueForRequest(result: {
+  rateLimited: boolean
+}): NonNullable<Finding['coverageIssue']> {
+  return result.rateLimited ? 'rate-limited' : 'unavailable'
+}
+
+function requestFailureMessage(
+  result: { forbidden: boolean; rateLimited: boolean },
+  permissionMessage: string,
+  genericMessage: string,
+): string {
+  if (result.rateLimited)
+    return 'GitHub rate-limited this request. Wait for the cooldown to pass, then scan again.'
+  return result.forbidden ? permissionMessage : genericMessage
 }
 
 function isWorkflowFileContent(value: unknown): value is { content: string; encoding: string } {
@@ -136,6 +225,42 @@ function isWorkflowFileContent(value: unknown): value is { content: string; enco
   )
 }
 
+function decodeGithubFileContent(value: unknown, maxBytes: number): string | undefined {
+  if (!isWorkflowFileContent(value) || value.encoding !== 'base64') return undefined
+  const encoded = value.content.replace(/\s/g, '')
+  if (
+    encoded.length > Math.ceil((maxBytes * 4) / 3) ||
+    !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(encoded)
+  )
+    return undefined
+  const decoded = Buffer.from(encoded, 'base64')
+  if (decoded.byteLength > maxBytes) return undefined
+  return decoded.toString('utf8')
+}
+
+function secretAlertFileLocation(
+  location: unknown,
+): { path: string; startLine?: number } | undefined {
+  if (
+    typeof location !== 'object' ||
+    location === null ||
+    !('path' in location) ||
+    typeof location.path !== 'string'
+  ) {
+    return undefined
+  }
+  return {
+    path: location.path,
+    ...('start_line' in location && typeof location.start_line === 'number'
+      ? { startLine: location.start_line }
+      : {}),
+  }
+}
+
+function isFailedWorkflowConclusion(conclusion: string | null): boolean {
+  return conclusion === 'failure' || conclusion === 'timed_out' || conclusion === 'action_required'
+}
+
 function workflowAuditUnavailableFinding(
   repo: Repository,
   rule: string,
@@ -143,6 +268,7 @@ function workflowAuditUnavailableFinding(
   summary: string,
   recommendedAction: string,
   observedAt: string,
+  coverageIssue: NonNullable<Finding['coverageIssue']> = 'unavailable',
 ): Finding {
   return {
     id: repo.id + '-workflow-audit-' + rule,
@@ -159,6 +285,7 @@ function workflowAuditUnavailableFinding(
       'The workflow security review is incomplete, so these checks are marked unavailable.',
     recommendedAction,
     confidence: 'high',
+    coverageIssue,
     evidence: [
       {
         label: 'Workflow access',
@@ -193,6 +320,7 @@ function workflowFileTooLargeFinding(
     rationale: 'Large files are skipped to keep local workflow analysis bounded.',
     recommendedAction: 'Review this workflow manually or reduce the file size, then scan again.',
     confidence: 'high',
+    coverageIssue: 'limited',
     evidence: [
       {
         label: 'Workflow definition',
@@ -209,6 +337,10 @@ export async function scanRepository(
   repo: Repository,
   accountLogin: string | null,
   now = new Date(),
+  options: {
+    registryChecksEnabled?: boolean
+    registryFetch?: DependencyRegistryFetch
+  } = {},
 ): Promise<Finding[]> {
   const { owner, name, id, defaultBranch, htmlUrl } = repo
   const [
@@ -216,6 +348,8 @@ export async function scanRepository(
     workflowResult,
     checksResult,
     alertsResult,
+    codeScanningResult,
+    secretScanningResult,
     dependencyPrsResult,
     issuesResult,
   ] = await Promise.all([
@@ -225,7 +359,7 @@ export async function scanRepository(
         owner,
         repo: name,
         branch: defaultBranch,
-        per_page: 20,
+        per_page: MAX_WORKFLOW_RUNS,
       }),
     ),
     safely(() =>
@@ -233,6 +367,22 @@ export async function scanRepository(
     ),
     safely(() =>
       client.rest.dependabot.listAlertsForRepo({
+        owner,
+        repo: name,
+        state: 'open',
+        per_page: 100,
+      }),
+    ),
+    safely(() =>
+      client.rest.codeScanning.listAlertsForRepo({
+        owner,
+        repo: name,
+        state: 'open',
+        per_page: 100,
+      }),
+    ),
+    safely(() =>
+      client.rest.secretScanning.listAlertsForRepo({
         owner,
         repo: name,
         state: 'open',
@@ -262,13 +412,13 @@ export async function scanRepository(
   ])
   const findings: Finding[] = []
   const observedAt = now.toISOString()
+  const rootFilePaths =
+    contentsResult.value && Array.isArray(contentsResult.value.data)
+      ? contentsResult.value.data.filter((item) => item.type === 'file').map((item) => item.name)
+      : []
 
   if (contentsResult.value && Array.isArray(contentsResult.value.data)) {
-    const files = new Set(
-      contentsResult.value.data.flatMap((item) =>
-        item.type === 'file' ? [item.name.toLowerCase()] : [],
-      ),
-    )
+    const files = new Set(rootFilePaths.map((filePath) => filePath.toLowerCase()))
     const documentationChecks: Array<{ filenames: string[]; title: string; description: string }> =
       [
         {
@@ -351,7 +501,88 @@ export async function scanRepository(
       })
     }
   } else if (contentsResult.failed) {
-    findings.push(unavailableFinding(repo, 'documentation', 'Repository files could not be read.'))
+    findings.push(
+      unavailableFinding(
+        repo,
+        'documentation',
+        requestFailureMessage(
+          contentsResult,
+          'The token does not have Contents read access for this repository.',
+          'Repository files could not be read from GitHub.',
+        ),
+        coverageIssueForRequest(contentsResult),
+      ),
+    )
+  }
+
+  if (contentsResult.failed && options.registryChecksEnabled) {
+    findings.push(
+      registryChecksUnavailableFinding(
+        repo,
+        observedAt,
+        'The repository root could not be listed, so dependency lockfiles could not be discovered.',
+        coverageIssueForRequest(contentsResult),
+        undefined,
+        'root-list',
+      ),
+    )
+  } else if (dependencyManifestExists(rootFilePaths)) {
+    const hasNpmManifest = npmDependencyManifestExists(rootFilePaths)
+    const hasOtherEcosystemManifest = otherEcosystemDependencyManifestExists(rootFilePaths)
+    if (!options.registryChecksEnabled) {
+      if (hasNpmManifest) findings.push(registryChecksDisabledFinding(repo, observedAt))
+      else if (hasOtherEcosystemManifest)
+        findings.push(otherEcosystemCoverageFinding(repo, observedAt))
+    } else {
+      const lockfilePaths = registryLockfilePaths(rootFilePaths)
+      const lockfileResults = await Promise.all(
+        lockfilePaths.map(async (path) => ({
+          path,
+          result: await safely(() =>
+            client.rest.repos.getContent({ owner, repo: name, path, ref: defaultBranch }),
+          ),
+        })),
+      )
+      const lockfiles: Array<{ path: string; content: string }> = []
+      for (const { path, result } of lockfileResults) {
+        const content = result.value
+          ? decodeGithubFileContent(result.value.data, 512 * 1024)
+          : undefined
+        if (content === undefined) {
+          findings.push(
+            registryChecksUnavailableFinding(
+              repo,
+              observedAt,
+              result.failed
+                ? 'A supported npm lockfile could not be read from GitHub.'
+                : 'A supported npm lockfile was too large or was not available as base64 text.',
+              result.failed ? coverageIssueForRequest(result) : 'limited',
+              result.failed
+                ? undefined
+                : 'Review this lockfile manually or make a supported npm lockfile available in the repository.',
+              `lockfile-${encodeURIComponent(path)}`,
+            ),
+          )
+        } else {
+          lockfiles.push({ path, content })
+        }
+      }
+      if (
+        (lockfiles.length > 0 || lockfilePaths.length === 0) &&
+        (hasNpmManifest || lockfilePaths.length > 0)
+      ) {
+        findings.push(
+          ...(await auditNpmDependencies(
+            repo,
+            defaultBranch,
+            lockfiles,
+            observedAt,
+            options.registryFetch,
+          )),
+        )
+      }
+      if (hasOtherEcosystemManifest) findings.push(otherEcosystemCoverageFinding(repo, observedAt))
+    }
   }
 
   const hasGithubDirectory =
@@ -360,16 +591,24 @@ export async function scanRepository(
     contentsResult.value.data.some(
       (item) => item.type === 'dir' && item.name.toLowerCase() === '.github',
     )
+  const [githubDirectory, workflowDirectory] = hasGithubDirectory
+    ? await Promise.all([
+        safely(() =>
+          client.rest.repos.getContent({ owner, repo: name, path: '.github', ref: defaultBranch }),
+        ),
+        safely(() =>
+          client.rest.repos.getContent({
+            owner,
+            repo: name,
+            path: '.github/workflows',
+            ref: defaultBranch,
+          }),
+        ),
+      ])
+    : [undefined, undefined]
+  let workflowFilePaths: string[] = []
   if (hasGithubDirectory) {
-    const workflowDirectory = await safely(() =>
-      client.rest.repos.getContent({
-        owner,
-        repo: name,
-        path: '.github/workflows',
-        ref: defaultBranch,
-      }),
-    )
-    if (workflowDirectory.value && Array.isArray(workflowDirectory.value.data)) {
+    if (workflowDirectory?.value && Array.isArray(workflowDirectory.value.data)) {
       const workflowFiles = workflowDirectory.value.data
         .filter(
           (item) =>
@@ -379,6 +618,7 @@ export async function scanRepository(
             /\.(?:yml|yaml)$/i.test(item.name),
         )
         .sort((left, right) => left.name.localeCompare(right.name))
+      workflowFilePaths = workflowFiles.map((file) => '.github/workflows/' + file.name)
       const filesToScan = workflowFiles.slice(0, MAX_WORKFLOW_FILES)
       const fileResults = await Promise.all(
         filesToScan.map(async (file) => {
@@ -390,7 +630,11 @@ export async function scanRepository(
             return {
               filePath,
               findings: [] as Finding[],
-              unavailable: result.failed,
+              coverageIssue: result.rateLimited
+                ? ('rate-limited' as const)
+                : result.failed
+                  ? ('unavailable' as const)
+                  : ('limited' as const),
               oversized: false,
             }
           }
@@ -400,16 +644,26 @@ export async function scanRepository(
             result.value.data.encoding !== 'base64' ||
             compactContent.length > Math.ceil((MAX_WORKFLOW_FILE_BYTES * 4) / 3)
           ) {
-            return { filePath, findings: [] as Finding[], unavailable: false, oversized: true }
+            return {
+              filePath,
+              findings: [] as Finding[],
+              coverageIssue: 'limited' as const,
+              oversized: true,
+            }
           }
           const source = Buffer.from(compactContent, 'base64').toString('utf8')
           if (Buffer.byteLength(source, 'utf8') > MAX_WORKFLOW_FILE_BYTES) {
-            return { filePath, findings: [] as Finding[], unavailable: false, oversized: true }
+            return {
+              filePath,
+              findings: [] as Finding[],
+              coverageIssue: 'limited' as const,
+              oversized: true,
+            }
           }
           return {
             filePath,
             findings: auditWorkflowYaml(repo, filePath, source, observedAt),
-            unavailable: false,
+            coverageIssue: undefined,
             oversized: false,
           }
         }),
@@ -419,19 +673,43 @@ export async function scanRepository(
         if (result.oversized)
           findings.push(workflowFileTooLargeFinding(repo, result.filePath, observedAt))
       }
-      const unavailableCount = fileResults.filter((result) => result.unavailable).length
-      if (unavailableCount > 0) {
+      const incompleteFiles = fileResults.filter(
+        (result) => result.coverageIssue && !result.oversized,
+      )
+      if (incompleteFiles.length > 0) {
+        const coverageIssue = incompleteFiles.some(
+          (result) => result.coverageIssue === 'rate-limited',
+        )
+          ? 'rate-limited'
+          : incompleteFiles.some((result) => result.coverageIssue === 'unavailable')
+            ? 'unavailable'
+            : 'limited'
+        const title =
+          coverageIssue === 'rate-limited'
+            ? 'GitHub rate-limited some workflow files'
+            : coverageIssue === 'limited'
+              ? 'Some workflow files could not be analyzed'
+              : 'Some workflow files could not be reviewed'
         findings.push(
           workflowAuditUnavailableFinding(
             repo,
             'files-unavailable',
-            'Some workflow files could not be reviewed',
-            unavailableCount +
+            title,
+            incompleteFiles.length +
               ' workflow file' +
-              (unavailableCount === 1 ? ' could' : 's could') +
-              ' not be read. Results for those files are unknown.',
-            'Check Contents read access for this repository, then scan again.',
+              (incompleteFiles.length === 1 ? ' could' : 's could') +
+              (coverageIssue === 'rate-limited'
+                ? ' not be read before GitHub applied a rate limit.'
+                : coverageIssue === 'limited'
+                  ? ' not be analyzed. Results for those files are unknown.'
+                  : ' not be read. Results for those files are unknown.'),
+            coverageIssue === 'rate-limited'
+              ? 'Wait for GitHub’s rate-limit cooldown to pass, then scan again.'
+              : coverageIssue === 'limited'
+                ? 'Review these workflow files manually or reduce their size, then scan again.'
+                : 'Check Contents read access for this repository, then scan again.',
             observedAt,
+            coverageIssue,
           ),
         )
       }
@@ -446,12 +724,13 @@ export async function scanRepository(
               ' workflow files were reviewed; additional workflow files are unknown.',
             'Review the remaining workflow files manually.',
             observedAt,
+            'limited',
           ),
         )
       }
     } else if (
-      workflowDirectory.value ||
-      (workflowDirectory.failed && workflowDirectory.status !== 404)
+      workflowDirectory?.value ||
+      (workflowDirectory?.failed && workflowDirectory.status !== 404)
     ) {
       findings.push(
         workflowAuditUnavailableFinding(
@@ -459,44 +738,150 @@ export async function scanRepository(
           'directory-unavailable',
           'Workflow definitions could not be reviewed',
           'The workflow directory could not be read. Results are unknown.',
-          'Check repository Contents access and connectivity, then scan again.',
+          workflowDirectory?.rateLimited
+            ? 'Wait for GitHub’s rate-limit cooldown to pass, then scan again.'
+            : 'Check repository Contents access and connectivity, then scan again.',
           observedAt,
+          workflowDirectory?.rateLimited ? 'rate-limited' : 'unavailable',
         ),
       )
     }
   }
 
+  if (contentsResult.value && Array.isArray(contentsResult.value.data)) {
+    const dependencyEcosystems = detectDependabotEcosystems([
+      ...contentsResult.value.data.filter((item) => item.type === 'file').map((item) => item.name),
+      ...workflowFilePaths,
+    ])
+    if (dependencyEcosystems.length > 0) {
+      const dependabotConfigExists =
+        githubDirectory?.value &&
+        Array.isArray(githubDirectory.value.data) &&
+        githubDirectory.value.data.some((item) =>
+          ['dependabot.yml', 'dependabot.yaml'].includes(item.name.toLowerCase()),
+        )
+      const dependabotConfigIsMissing =
+        !hasGithubDirectory ||
+        (githubDirectory?.value &&
+          Array.isArray(githubDirectory.value.data) &&
+          !dependabotConfigExists) ||
+        (githubDirectory?.failed && githubDirectory.status === 404)
+
+      if (dependabotConfigIsMissing) {
+        const after = createDependabotConfig(dependencyEcosystems)
+        findings.push({
+          id: `${id}-dependabot-config`,
+          repositoryId: id,
+          repositoryName: `${owner}/${name}`,
+          category: 'dependencies',
+          severity: 'low',
+          title: 'Enable automated dependency updates',
+          summary: `No Dependabot config was found for ${dependencyEcosystems.length} detected package ecosystem${dependencyEcosystems.length === 1 ? '' : 's'}.`,
+          observedAt,
+          sourceUrl: `${htmlUrl}/security/dependabot`,
+          rationale:
+            'Dependabot can propose dependency updates when a repository has a configuration for its package manifests and GitHub Actions.',
+          recommendedAction:
+            'Review the generated ecosystem list and weekly schedule, then open a pull request if they fit this repository.',
+          confidence: 'high',
+          evidence: dependencyEcosystems.map(({ packageEcosystem, filePath }) => ({
+            label: `${packageEcosystem} manifest`,
+            detail: `Detected ${filePath} in the repository root or GitHub workflow directory.`,
+            filePath,
+          })),
+          fixPreview: {
+            filePath: '.github/dependabot.yml',
+            before: '',
+            after,
+            explanation:
+              'Adds weekly update checks for the detected ecosystems. GitHub will propose dependency pull requests; this change does not update or merge dependencies.',
+          },
+        })
+      } else if (!dependabotConfigExists) {
+        const unavailable = unavailableFinding(
+          repo,
+          'dependencies',
+          requestFailureMessage(
+            githubDirectory ?? { forbidden: false, rateLimited: false },
+            'Dependabot configuration could not be checked because .github is not readable.',
+            'Dependabot configuration could not be checked, so setup status is unknown.',
+          ),
+          githubDirectory?.rateLimited ? 'rate-limited' : 'unavailable',
+        )
+        findings.push({
+          ...unavailable,
+          id: `${id}-dependabot-config-unavailable`,
+          title: 'Dependabot setup could not be checked',
+          sourceUrl: `${htmlUrl}/tree/${encodeURIComponent(defaultBranch)}/.github`,
+          recommendedAction:
+            'Check Contents read access and connectivity for this repository, then scan again.',
+        })
+      }
+    }
+  }
+
   if (workflowResult.value) {
     const runs = workflowResult.value.data.workflow_runs
-    const latest = runs[0]
-    const consecutiveFailures = runs
-      .slice(0, 3)
-      .filter((run) => run.conclusion === 'failure').length
-    if (latest?.conclusion === 'failure') {
+    const runsByWorkflow = new Map<number, typeof runs>()
+    for (const run of runs) {
+      const workflowRuns = runsByWorkflow.get(run.workflow_id) ?? []
+      workflowRuns.push(run)
+      runsByWorkflow.set(run.workflow_id, workflowRuns)
+    }
+
+    for (const [workflowId, workflowRuns] of runsByWorkflow) {
+      workflowRuns.sort((left, right) => Date.parse(right.created_at) - Date.parse(left.created_at))
+      const completedRuns = workflowRuns.filter((run) => run.status === 'completed')
+      const latest = completedRuns[0]
+      if (!latest || !isFailedWorkflowConclusion(latest.conclusion)) continue
+
+      let consecutiveFailures = 0
+      for (const run of completedRuns) {
+        if (!isFailedWorkflowConclusion(run.conclusion)) break
+        consecutiveFailures += 1
+      }
+
       findings.push({
-        id: `${id}-workflow-${latest.id}`,
+        id: `${id}-workflow-${workflowId}`,
         repositoryId: id,
         repositoryName: `${owner}/${name}`,
         category: 'workflows',
         severity: consecutiveFailures >= 3 ? 'high' : 'medium',
         title:
           consecutiveFailures >= 3
-            ? 'The latest three workflow runs failed'
-            : 'The latest workflow run failed',
-        summary: `${latest.name} failed on ${latest.head_branch}.`,
+            ? `${latest.name} has ${consecutiveFailures} consecutive unsuccessful runs`
+            : `${latest.name} has an unsuccessful latest completed run`,
+        summary: `The latest completed run ended with ${latest.conclusion} on ${latest.head_branch}.`,
         observedAt: latest.updated_at,
         sourceUrl: latest.html_url,
         rationale:
-          'A failed workflow run is direct evidence that an automated check needs attention.',
-        recommendedAction: 'Open the failed run and inspect its job logs.',
+          'The latest completed run for this workflow did not pass, so its automated check needs attention.',
+        recommendedAction: 'Open the run and inspect its job logs.',
         confidence: 'high',
         evidence: [
           {
-            label: 'Latest run',
-            detail: `${latest.name} · ${latest.event} · ${latest.head_sha.slice(0, 7)}`,
+            label: `Latest run #${latest.run_number}`,
+            detail: `${latest.name} · ${latest.event} · ${latest.conclusion} · ${latest.head_sha.slice(0, 7)}`,
             sourceUrl: latest.html_url,
           },
         ],
+      })
+    }
+
+    if (runs.length === MAX_WORKFLOW_RUNS) {
+      const historyLimit = unavailableFinding(
+        repo,
+        'workflows',
+        `Only the ${MAX_WORKFLOW_RUNS} most recent default-branch workflow runs were reviewed. Older workflows may be outside this scan window.`,
+        'limited',
+      )
+      findings.push({
+        ...historyLimit,
+        id: `${id}-workflow-history-limited`,
+        title: 'Workflow history is limited to recent runs',
+        sourceUrl: `${htmlUrl}/actions`,
+        recommendedAction:
+          'Open Actions in GitHub and review workflows whose latest runs may be older than the recent scan window.',
       })
     }
   } else if (workflowResult.failed) {
@@ -504,9 +889,12 @@ export async function scanRepository(
       unavailableFinding(
         repo,
         'workflows',
-        workflowResult.forbidden
-          ? 'The token does not have Actions read access for this repository.'
-          : 'Workflow runs could not be read from GitHub.',
+        requestFailureMessage(
+          workflowResult,
+          'The token does not have Actions read access for this repository.',
+          'Workflow runs could not be read from GitHub.',
+        ),
+        coverageIssueForRequest(workflowResult),
       ),
     )
   }
@@ -546,9 +934,12 @@ export async function scanRepository(
       unavailableFinding(
         repo,
         'quality',
-        checksResult.forbidden
-          ? 'The token does not have Checks read access for this repository.'
-          : 'Repository checks could not be read from GitHub.',
+        requestFailureMessage(
+          checksResult,
+          'The token does not have Checks read access for this repository.',
+          'Repository checks could not be read from GitHub.',
+        ),
+        coverageIssueForRequest(checksResult),
       ),
     )
   }
@@ -593,11 +984,188 @@ export async function scanRepository(
       unavailableFinding(
         repo,
         'security',
-        alertsResult.forbidden
-          ? 'Dependabot alerts are unavailable to this token for this repository.'
-          : 'Dependabot alerts could not be read from GitHub.',
+        requestFailureMessage(
+          alertsResult,
+          'Dependabot alerts are unavailable to this token for this repository.',
+          'Dependabot alerts could not be read from GitHub.',
+        ),
+        coverageIssueForRequest(alertsResult),
       ),
     )
+  }
+
+  if (codeScanningResult.value) {
+    const codeScanningAlerts = codeScanningResult.value.data
+      .filter(
+        (alert) =>
+          alert.rule.security_severity_level != null || alert.rule.tags?.includes('security'),
+      )
+      .slice(0, 10)
+
+    for (const alert of codeScanningAlerts) {
+      const instance = alert.most_recent_instance
+      const location = instance?.location
+      const severityLevel = alert.rule.security_severity_level
+      const severity: Finding['severity'] =
+        severityLevel === 'critical' || severityLevel === 'high'
+          ? severityLevel
+          : severityLevel === 'low'
+            ? 'low'
+            : 'medium'
+      const ruleName = alert.rule.name || alert.rule.id || 'Security finding'
+      const locationDetail = location
+        ? `${location.path}${location.start_line ? `:${location.start_line}` : ''}`
+        : 'Location unavailable'
+
+      findings.push({
+        id: `${id}-code-scanning-${alert.number}`,
+        repositoryId: id,
+        repositoryName: `${owner}/${name}`,
+        category: 'security',
+        severity,
+        title: `${alert.tool.name}: ${ruleName}`,
+        summary: alert.rule.description || 'GitHub reports an open code scanning alert.',
+        observedAt: alert.updated_at ?? observedAt,
+        sourceUrl: alert.html_url,
+        rationale:
+          'GitHub code scanning reports this security rule at the current default-branch location.',
+        recommendedAction:
+          'Review the alert and affected code in GitHub, then decide whether to fix or dismiss it there.',
+        confidence: 'high',
+        evidence: [
+          {
+            label: `${alert.tool.name} alert #${alert.number}`,
+            detail: `${alert.rule.id} · ${severityLevel ?? 'severity not provided'} · ${locationDetail}`,
+            sourceUrl: alert.html_url,
+            ...(location ? { filePath: location.path } : {}),
+          },
+        ],
+      })
+    }
+  } else if (codeScanningResult.failed) {
+    const codeScanningFinding = unavailableFinding(
+      repo,
+      'security',
+      codeScanningResult.rateLimited
+        ? 'GitHub rate-limited code-scanning alert reads for this repository.'
+        : codeScanningResult.status === 403
+          ? 'Grant this token Code scanning alerts: read access to include GitHub code scanning results.'
+          : 'GitHub code scanning may be disabled for this repository, or its alerts are unavailable to this token.',
+      coverageIssueForRequest(codeScanningResult),
+    )
+    findings.push({
+      ...codeScanningFinding,
+      id: `${id}-code-scanning-unavailable`,
+      title: codeScanningResult.rateLimited
+        ? 'GitHub rate-limited code scanning alerts'
+        : 'Code scanning alerts could not be read',
+      sourceUrl: `${htmlUrl}/security/code-scanning`,
+      recommendedAction: codeScanningResult.rateLimited
+        ? 'Wait for GitHub’s rate-limit cooldown to pass, then scan again.'
+        : 'Check whether code scanning is enabled and, if it is, grant the token Code scanning alerts: read access.',
+    })
+  }
+
+  if (secretScanningResult.value) {
+    const secretResponse = secretScanningResult.value
+    const returnedAlertCount = secretResponse.data.length
+    const secretAlerts = secretResponse.data.map((alert) => ({
+      number: alert.number,
+      secretType: alert.secret_type_display_name || alert.secret_type || 'Secret',
+      validity: alert.validity,
+      htmlUrl: alert.html_url,
+      observedAt: alert.updated_at ?? alert.created_at ?? observedAt,
+      location: secretAlertFileLocation(alert.first_location_detected),
+    }))
+    secretResponse.data.length = 0
+    secretScanningResult.value = undefined
+
+    for (const alert of secretAlerts.slice(0, MAX_SECRET_SCANNING_ALERTS)) {
+      const locationDetail = alert.location
+        ? `${alert.location.path}${alert.location.startLine ? `:${alert.location.startLine}` : ''}`
+        : 'Location unavailable'
+      const severity: Finding['severity'] =
+        alert.validity === 'active' ? 'critical' : alert.validity === 'inactive' ? 'medium' : 'high'
+
+      findings.push({
+        id: `${id}-secret-scanning-${alert.number}`,
+        repositoryId: id,
+        repositoryName: `${owner}/${name}`,
+        category: 'security',
+        severity,
+        title: `${alert.secretType} may be exposed`,
+        summary:
+          'GitHub has an unresolved secret-scanning alert. The matched value is not shown or saved.',
+        observedAt: alert.observedAt,
+        sourceUrl: alert.htmlUrl,
+        rationale:
+          'GitHub identified a credential-like value that has not been resolved in secret scanning.',
+        recommendedAction:
+          'Open the alert in GitHub. If the credential is real, revoke or rotate it and remove it from affected history as appropriate.',
+        confidence: 'high',
+        evidence: [
+          {
+            label: `Secret scanning alert #${alert.number}`,
+            detail: `${alert.validity ?? 'Validity unknown'} · ${locationDetail}`,
+            sourceUrl: alert.htmlUrl,
+            ...(alert.location ? { filePath: alert.location.path } : {}),
+          },
+        ],
+      })
+    }
+
+    if (returnedAlertCount > MAX_SECRET_SCANNING_ALERTS) {
+      findings.push({
+        id: `${id}-secret-scanning-limited`,
+        repositoryId: id,
+        repositoryName: `${owner}/${name}`,
+        category: 'security',
+        severity: 'info',
+        title: 'Secret-scanning results are limited',
+        summary: `Only the newest ${MAX_SECRET_SCANNING_ALERTS} open alerts are shown; additional alerts need review.`,
+        observedAt,
+        sourceUrl: `${htmlUrl}/security/secret-scanning`,
+        rationale:
+          'The queue limits secret-scanning findings so a large alert set stays reviewable.',
+        recommendedAction:
+          'Open the complete secret-scanning alert list in GitHub and review the remaining alerts.',
+        confidence: 'high',
+        coverageIssue: 'limited',
+        evidence: [
+          {
+            label: 'Secret scanning coverage',
+            detail: `${returnedAlertCount} open alerts were returned; the queue shows the newest ${MAX_SECRET_SCANNING_ALERTS}.`,
+            sourceUrl: `${htmlUrl}/security/secret-scanning`,
+          },
+        ],
+      })
+    }
+  } else if (secretScanningResult.failed) {
+    const secretScanningUnavailable = unavailableFinding(
+      repo,
+      'security',
+      requestFailureMessage(
+        secretScanningResult,
+        'Secret scanning alerts need Secret scanning alerts: read access and a repository administrator account.',
+        'GitHub did not provide secret-scanning alert data for this repository.',
+      ),
+      coverageIssueForRequest(secretScanningResult),
+    )
+    findings.push({
+      ...secretScanningUnavailable,
+      id: `${id}-secret-scanning-unavailable`,
+      title: secretScanningResult.rateLimited
+        ? 'GitHub rate-limited secret-scanning alerts'
+        : 'Secret-scanning alerts could not be read',
+      sourceUrl: `${htmlUrl}/security/secret-scanning`,
+      recommendedAction: secretScanningResult.rateLimited
+        ? 'Wait for GitHub’s rate-limit cooldown to pass, then scan again.'
+        : secretScanningResult.status === 403
+          ? 'Grant Secret scanning alerts: read access and connect with a repository administrator account, then scan again.'
+          : secretScanningResult.status === 404
+            ? 'GitHub does not provide this alert endpoint for public repositories or repositories where secret scanning is disabled. Confirm whether the repository is eligible, then scan again.'
+            : 'Confirm secret scanning is enabled and that GitHub supports alert access for this repository, then scan again.',
+    })
   }
 
   if (dependencyPrsResult.value) {
@@ -636,9 +1204,12 @@ export async function scanRepository(
       unavailableFinding(
         repo,
         'dependencies',
-        dependencyPrsResult.forbidden
-          ? 'The token does not have Pull requests read access for this repository.'
-          : 'Open dependency update pull requests could not be read from GitHub.',
+        requestFailureMessage(
+          dependencyPrsResult,
+          'The token does not have Pull requests read access for this repository.',
+          'Open dependency update pull requests could not be read from GitHub.',
+        ),
+        coverageIssueForRequest(dependencyPrsResult),
       ),
     )
   }
@@ -649,31 +1220,61 @@ export async function scanRepository(
     .slice(0, MAX_ISSUE_THREADS_TO_READ)
   const threads = await Promise.all(
     oldIssues.map(async (issue) => {
+      if (issue.comments === 0) {
+        return {
+          issue,
+          latestComment: undefined,
+          commentCount: 0,
+          needsReply: true,
+          commentsUnavailable: false,
+          commentsRateLimited: false,
+        }
+      }
       const result = await safely(() =>
         client.rest.issues.listComments({
           owner,
           repo: name,
           issue_number: issue.number,
-          per_page: 100,
+          sort: 'created',
+          direction: 'desc',
+          per_page: 1,
         }),
       )
       const comments = result.value?.data ?? []
-      const latestComment = comments.at(-1)
+      const latestComment = comments[0]
+      const commentCount = issue.comments ?? comments.length
       const latestAuthor = latestComment?.user?.login
       const maintainerReplied = Boolean(
         latestAuthor && (latestAuthor === owner || latestAuthor === accountLogin),
       )
-      const needsReply = !maintainerReplied && (comments.length === 0 || latestAuthor !== owner)
-      return { issue, latestComment, comments, needsReply, commentsUnavailable: result.failed }
+      const needsReply = !maintainerReplied
+      return {
+        issue,
+        latestComment,
+        commentCount,
+        needsReply,
+        commentsUnavailable: result.failed || (commentCount > 0 && !latestComment),
+        commentsRateLimited: result.rateLimited,
+      }
     }),
   )
-  for (const { issue, latestComment, comments, needsReply, commentsUnavailable } of threads) {
+  for (const {
+    issue,
+    latestComment,
+    commentCount,
+    needsReply,
+    commentsUnavailable,
+    commentsRateLimited,
+  } of threads) {
     if (commentsUnavailable) {
       findings.push(
         unavailableFinding(
           repo,
           'issues',
-          'Issue comments could not be read, so unanswered threads are not inferred.',
+          commentsRateLimited
+            ? 'GitHub rate-limited issue comment reads, so unanswered threads are not inferred.'
+            : 'Issue comments could not be read, so unanswered threads are not inferred.',
+          commentsRateLimited ? 'rate-limited' : 'unavailable',
         ),
       )
       break
@@ -699,7 +1300,7 @@ export async function scanRepository(
       evidence: [
         {
           label: `Issue #${issue.number}`,
-          detail: `${comments.length} comments · last activity ${new Date(lastActivityAt).toLocaleDateString('en-US')}`,
+          detail: `${commentCount} comment${commentCount === 1 ? '' : 's'} · last activity ${new Date(lastActivityAt).toLocaleDateString('en-US')}`,
           sourceUrl: issue.html_url,
         },
       ],
@@ -711,9 +1312,12 @@ export async function scanRepository(
       unavailableFinding(
         repo,
         'issues',
-        issuesResult.forbidden
-          ? 'The token does not have Issues read access for this repository.'
-          : 'Open issues could not be read from GitHub.',
+        requestFailureMessage(
+          issuesResult,
+          'The token does not have Issues read access for this repository.',
+          'Open issues could not be read from GitHub.',
+        ),
+        coverageIssueForRequest(issuesResult),
       ),
     )
   return findings
@@ -725,27 +1329,89 @@ export async function createRemediationPullRequest(
   finding: Finding,
 ): Promise<PullRequestResult> {
   const preview = finding.fixPreview
-  if (
-    !preview ||
-    preview.filePath !== 'CONTRIBUTING.md' ||
-    preview.before !== '' ||
-    preview.after !== CONTRIBUTING_STARTER
-  ) {
+  const ecosystems = detectDependabotEcosystems(
+    finding.evidence.flatMap((evidence) => (evidence.filePath ? [evidence.filePath] : [])),
+  )
+  const isContributingFix =
+    finding.category === 'documentation' &&
+    preview?.filePath === 'CONTRIBUTING.md' &&
+    preview.before === '' &&
+    preview.after === CONTRIBUTING_STARTER
+  const isDependabotFix =
+    finding.id === `${repo.id}-dependabot-config` &&
+    finding.category === 'dependencies' &&
+    finding.title === 'Enable automated dependency updates' &&
+    preview?.filePath === '.github/dependabot.yml' &&
+    preview.before === '' &&
+    ecosystems.length > 0 &&
+    preview.after === createDependabotConfig(ecosystems)
+
+  if (!preview || (!isContributingFix && !isDependabotFix)) {
     return { ok: false, error: 'This finding does not contain a supported safe starter fix.' }
   }
+
+  const plan = isContributingFix
+    ? {
+        branchPrefix: 'add-contributing',
+        commitMessage: 'docs: add a starter contribution guide',
+        pullRequestTitle: 'docs: add a starter CONTRIBUTING.md',
+        conflictDirectory: '',
+        conflictFileNames: ['CONTRIBUTING.md'],
+        pullRequestBody: [
+          '## Summary',
+          '',
+          'Adds a starter CONTRIBUTING.md suggested by Maintainer Desk.',
+          '',
+          '## Before merging',
+          '',
+          '- Review the setup and test instructions against this repository.',
+          '- Replace generic steps with verified project-specific commands.',
+          '- Edit or close this pull request if the guide does not fit.',
+          '',
+          'Created only after a maintainer reviewed the local preview and confirmed this action.',
+        ],
+      }
+    : {
+        branchPrefix: 'configure-dependabot',
+        commitMessage: 'chore: configure weekly Dependabot updates',
+        pullRequestTitle: 'chore: enable weekly Dependabot updates',
+        conflictDirectory: '.github',
+        conflictFileNames: ['dependabot.yaml', 'dependabot.yml'],
+        pullRequestBody: [
+          '## Summary',
+          '',
+          `Adds a reviewed weekly Dependabot configuration for: ${ecosystems.map(({ packageEcosystem }) => packageEcosystem).join(', ')}.`,
+          '',
+          '## Before merging',
+          '',
+          '- Review the detected package ecosystems and weekly schedule.',
+          '- GitHub may open dependency update pull requests after this configuration is merged.',
+          '- Maintainer Desk does not update dependencies or merge those pull requests.',
+          '',
+          'Created only after a maintainer reviewed the local preview and confirmed this action.',
+        ],
+      }
   const { owner, name } = repo
   let branch: string | null = null
+
   try {
-    const existing = await client.rest.repos.getContent({
+    const directoryContents = await client.rest.repos.getContent({
       owner,
       repo: name,
-      path: preview.filePath,
+      path: plan.conflictDirectory,
       ref: repo.defaultBranch,
     })
-    if (existing.data)
+    const directoryData: unknown = directoryContents.data
+    if (!Array.isArray(directoryData))
+      return { ok: false, error: 'Could not confirm that the target file is still missing.' }
+    const directoryEntries = directoryData as Array<{ name: string }>
+    const existingName = plan.conflictFileNames.find((fileName) =>
+      directoryEntries.some((item) => item.name.toLowerCase() === fileName.toLowerCase()),
+    )
+    if (existingName)
       return {
         ok: false,
-        error: 'CONTRIBUTING.md now exists. Scan again before creating a pull request.',
+        error: `${plan.conflictDirectory ? `${plan.conflictDirectory}/` : ''}${existingName} now exists. Scan again before creating a pull request.`,
       }
   } catch (error) {
     if (!(
@@ -764,7 +1430,7 @@ export async function createRemediationPullRequest(
       repo: name,
       ref: `heads/${repo.defaultBranch}`,
     })
-    branch = `maintainer-desk/add-contributing-${randomUUID().slice(0, 8)}`
+    branch = `maintainer-desk/${plan.branchPrefix}-${randomUUID().slice(0, 8)}`
     await client.rest.git.createRef({
       owner,
       repo: name,
@@ -776,28 +1442,16 @@ export async function createRemediationPullRequest(
       repo: name,
       path: preview.filePath,
       branch,
-      message: 'docs: add a starter contribution guide',
+      message: plan.commitMessage,
       content: Buffer.from(preview.after, 'utf8').toString('base64'),
     })
     const pullRequest = await client.rest.pulls.create({
       owner,
       repo: name,
-      title: `docs: add a starter ${preview.filePath}`,
+      title: plan.pullRequestTitle,
       head: branch,
       base: repo.defaultBranch,
-      body: [
-        '## Summary',
-        '',
-        `Adds a starter ${preview.filePath} suggested by Maintainer Desk.`,
-        '',
-        '## Before merging',
-        '',
-        '- Review the setup and test instructions against this repository.',
-        '- Replace generic steps with verified project-specific commands.',
-        '- Edit or close this pull request if the guide does not fit.',
-        '',
-        'Created only after a maintainer reviewed the local preview and confirmed this action.',
-      ].join('\n'),
+      body: plan.pullRequestBody.join('\n'),
     })
     return { ok: true, url: pullRequest.data.html_url, branch }
   } catch (error) {

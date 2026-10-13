@@ -33,6 +33,14 @@ export interface FindingRowProps {
 
 export default function FindingRow({ finding, selected, onSelect }: FindingRowProps) {
   const Icon = categoryIcons[finding.category]
+  const coverageLabel =
+    finding.coverageIssue === 'rate-limited'
+      ? 'Rate limited'
+      : finding.coverageIssue === 'limited'
+        ? 'Limited evidence'
+        : finding.coverageIssue === 'unavailable'
+          ? 'Unavailable'
+          : null
   return (
     <button
       className={`finding-row${selected ? ' is-selected' : ''}`}
@@ -47,6 +55,7 @@ export default function FindingRow({ finding, selected, onSelect }: FindingRowPr
         <span className="finding-row__title-line">
           <span className="finding-row__title">{finding.title}</span>
           {finding.fixPreview && <span className="fix-badge">FIX</span>}
+          {coverageLabel && <span className="coverage-badge">{coverageLabel}</span>}
         </span>
         <span className="finding-row__summary">{finding.summary}</span>
         <span className="finding-row__meta">

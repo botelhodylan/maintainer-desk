@@ -17,6 +17,7 @@ The sample workspace is available without a GitHub token. Use a test repository 
 - Run `pnpm build` and `pnpm test:e2e` when the change touches the UI or its workflows.
 - Include screenshots for visual changes when they clarify the review.
 - Update the product or security docs when data flow, permissions, retention, or supported signals change.
+- Follow the [pull request and release process](docs/RELEASE_PROCESS.md) for branch, merge, and version-tag conventions.
 
 ## Security boundaries
 

@@ -10,6 +10,7 @@ export const findingCategorySchema = z.enum([
 ])
 
 export const severitySchema = z.enum(['critical', 'high', 'medium', 'low', 'info'])
+export const findingCoverageIssueSchema = z.enum(['unavailable', 'rate-limited', 'limited'])
 
 export const evidenceSchema = z.object({
   label: z.string(),
@@ -33,6 +34,7 @@ export const findingSchema = z.object({
   recommendedAction: z.string(),
   confidence: z.enum(['high', 'medium', 'low']),
   evidence: z.array(evidenceSchema),
+  coverageIssue: findingCoverageIssueSchema.optional(),
   status: z.enum(['open', 'resolved', 'dismissed']).default('open'),
   fixPreview: z
     .object({
@@ -60,6 +62,20 @@ export type Severity = z.infer<typeof severitySchema>
 export type Evidence = z.infer<typeof evidenceSchema>
 export type Finding = z.input<typeof findingSchema>
 export type Repository = z.infer<typeof repositorySchema>
+export const snapshotStorageStatusSchema = z.enum([
+  'secure',
+  'session-only',
+  'legacy-plaintext',
+  'locked',
+  'unreadable',
+])
+export type SnapshotStorageStatus = z.infer<typeof snapshotStorageStatusSchema>
+export const rememberedTokenIssueSchema = z.enum([
+  'secure-storage-unavailable',
+  'unreadable',
+  'needs-reconnect',
+])
+export type RememberedTokenIssue = z.infer<typeof rememberedTokenIssueSchema>
 
 export type FindingFilter = 'all' | FindingCategory
 
@@ -75,13 +91,16 @@ export interface LocalSnapshot {
   selectedRepositoryIds: string[]
   findings: Finding[]
   lastScanAt: string | null
+  registryChecksEnabled: boolean
 }
 
 export interface AppState {
   account: GitHubAccount | null
   connected: boolean
   rememberedToken: boolean
+  rememberedTokenIssue: RememberedTokenIssue | null
   canRemember: boolean
+  snapshotStorage: SnapshotStorageStatus
   snapshot: LocalSnapshot
 }
 
@@ -104,6 +123,7 @@ export interface MaintainerDeskApi {
   getState(): Promise<AppState>
   connect(input: { token: string; rememberMe: boolean }): Promise<ConnectResult>
   selectRepositories(repositoryIds: string[]): Promise<void>
+  setRegistryChecksEnabled(input: { enabled: boolean; confirmed: boolean }): Promise<boolean>
   scan(): Promise<ScanResult>
   createPullRequest(input: {
     findingId: string

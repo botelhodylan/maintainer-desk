@@ -65,8 +65,9 @@ export default function FixPreviewDialog({
         <div className="warning-note">
           <span aria-hidden="true">i</span>
           <p>
-            This guide is a generic starting point. Check every setup and test step before sharing
-            it with contributors.
+            {preview.filePath === 'CONTRIBUTING.md'
+              ? 'This guide is a generic starting point. Check every setup and test step before sharing it with contributors.'
+              : 'This enables GitHub to open weekly update pull requests for the listed ecosystems. It does not change dependency files or merge updates.'}
           </p>
         </div>
         <div className="modal-footer">

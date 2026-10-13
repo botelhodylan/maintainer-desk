@@ -30,6 +30,9 @@ import FindingDetail from './components/FindingDetail'
 import FindingRow from './components/FindingRow'
 import FixPreviewDialog from './components/FixPreviewDialog'
 import PullRequestDialog from './components/PullRequestDialog'
+import ScanStatusBanner from './components/ScanStatusBanner'
+import DependencyRegistrySetting from './components/DependencyRegistrySetting'
+import { getScanFreshness } from './utils/scanFreshness'
 
 type Route = 'queue' | 'repositories' | 'settings'
 type CategoryFilter = 'all' | FindingCategory
@@ -50,12 +53,6 @@ function isOpenFinding(finding: Finding): boolean {
 
 function initials(repository: Repository): string {
   return repository.name.slice(0, 2).toUpperCase()
-}
-
-function safeDate(value: string | null): string {
-  if (!value) return 'Not scanned yet'
-  const date = new Date(value)
-  return Number.isNaN(date.getTime()) ? 'Date unavailable' : `Updated ${date.toLocaleString()}`
 }
 
 function EmptyQueue({ connected, onConnect }: { connected: boolean; onConnect: () => void }) {
@@ -170,6 +167,7 @@ export default function App() {
   const failingCount = findings.filter(
     (finding) => finding.category === 'workflows' && isOpenFinding(finding),
   ).length
+  const scanFreshness = getScanFreshness(snapshot?.lastScanAt ?? null)
 
   async function handleScan() {
     if (!state?.connected || scanning) return
@@ -240,9 +238,36 @@ export default function App() {
     setNotice('Local repository data and credentials were cleared.')
   }
 
+  async function handleRegistryChecksToggle(enabled: boolean) {
+    try {
+      const result = await window.maintainerDesk.setRegistryChecksEnabled({
+        enabled,
+        confirmed: enabled,
+      })
+      await refreshState()
+      setNotice(
+        result
+          ? 'Public npm registry checks enabled. Scan again to compare supported lockfiles.'
+          : enabled
+            ? 'Public registry checks remain off.'
+            : 'Public registry checks disabled; registry findings were removed.',
+      )
+    } catch {
+      setNotice('The dependency freshness setting could not be saved.')
+    }
+  }
+
   function openFindingAction() {
     if (!activeFinding) return
     setFixOpen(true)
+  }
+
+  function reviewCoverageFinding(finding: Finding) {
+    setRoute('queue')
+    setFilter(finding.category)
+    setRepositoryFilter(finding.repositoryId)
+    setSearch('')
+    setSelectedFindingId(finding.id)
   }
 
   if (loading || !state) {
@@ -281,9 +306,11 @@ export default function App() {
           <span />
           {state.connected
             ? `Connected${state.account?.login ? ` · ${state.account.login}` : ''}`
-            : state.rememberedToken
-              ? 'Remembered session'
-              : 'Local demo'}
+            : state.rememberedTokenIssue
+              ? 'Reconnect required'
+              : state.rememberedToken
+                ? 'Remembered session'
+                : 'Local demo'}
         </span>
         <button
           className="button button--top-quiet"
@@ -451,6 +478,7 @@ export default function App() {
             onDisconnect={() => void handleDisconnect()}
             onClear={() => void handleClearData()}
             onConnect={() => setConnectOpen(true)}
+            onToggleRegistryChecks={(enabled) => void handleRegistryChecksToggle(enabled)}
           />
         ) : route === 'repositories' ? (
           <RepositoriesPage
@@ -476,7 +504,7 @@ export default function App() {
               <div className="page-heading__actions">
                 <span className="scan-age">
                   <Clock3 size={13} />
-                  {safeDate(snapshot?.lastScanAt ?? null)}
+                  <span title={scanFreshness.exactLabel}>Scanned {scanFreshness.ageLabel}</span>
                 </span>
                 <button
                   className="icon-button"
@@ -506,18 +534,19 @@ export default function App() {
                 </button>
               </div>
             )}
-            {!demo && !state.connected && snapshot?.repositories.length ? (
-              <div className="cache-banner">
-                <span className="cache-banner__dot" />
-                <span>
-                  Showing a local snapshot from {safeDate(snapshot.lastScanAt)}. Reconnect to
-                  refresh it.
-                </span>
-                <button className="text-link" type="button" onClick={() => setConnectOpen(true)}>
-                  Reconnect
-                </button>
-              </div>
-            ) : null}
+            <ScanStatusBanner
+              connected={state.connected}
+              hasLocalRepositories={!demo && Boolean(snapshot?.repositories.length)}
+              lastScanAt={snapshot?.lastScanAt ?? null}
+              findings={demo ? [] : findings}
+              scanning={scanning}
+              snapshotStorage={state.snapshotStorage}
+              rememberedTokenIssue={state.rememberedTokenIssue}
+              onReconnect={() => setConnectOpen(true)}
+              onScan={() => void handleScan()}
+              onReview={reviewCoverageFinding}
+              onOpenSettings={() => setRoute('settings')}
+            />
 
             <section className="summary-strip" aria-label="Finding summary">
               <SummaryStat
@@ -708,11 +737,13 @@ function SettingsPage({
   onDisconnect,
   onClear,
   onConnect,
+  onToggleRegistryChecks,
 }: {
   state: AppState
   onDisconnect: () => void
   onClear: () => void
   onConnect: () => void
+  onToggleRegistryChecks: (enabled: boolean) => void
 }) {
   return (
     <main className="settings-content">
@@ -733,9 +764,11 @@ function SettingsPage({
             <span />
             {state.connected
               ? 'Connected'
-              : state.rememberedToken
-                ? 'Remember me saved'
-                : 'Disconnected'}
+              : state.rememberedTokenIssue
+                ? 'Reconnect required'
+                : state.rememberedToken
+                  ? 'Remember me saved'
+                  : 'Disconnected'}
           </span>
         </div>
         <div className="settings-detail">
@@ -746,12 +779,18 @@ function SettingsPage({
             <strong>
               {state.account?.login
                 ? `Connected as @${state.account.login}`
-                : 'Personal access token'}
+                : state.rememberedTokenIssue
+                  ? 'Saved token needs attention'
+                  : 'Personal access token'}
             </strong>
             <p>
               {state.connected
                 ? 'Selected repositories can be scanned with the read-only token held in app memory.'
-                : 'A remembered token can restore your session using the OS credential store.'}
+                : state.rememberedTokenIssue
+                  ? state.rememberedTokenIssue === 'secure-storage-unavailable'
+                    ? 'Secure storage could not open the saved token. Unlock it and restart, or reconnect for this session; your local snapshot remains available.'
+                    : 'The saved token could not restore your session. Reconnect to replace it; your local snapshot remains available.'
+                  : 'A remembered token can restore your session using the OS credential store.'}
             </p>
           </div>
           {state.connected ? (
@@ -793,8 +832,16 @@ function SettingsPage({
             <Check size={13} />
             Dependabot read
           </span>
+          <span>
+            <Check size={13} />
+            Code scanning read
+          </span>
         </div>
       </section>
+      <DependencyRegistrySetting
+        enabled={state.snapshot.registryChecksEnabled}
+        onToggle={onToggleRegistryChecks}
+      />
       <section className="settings-section">
         <div className="settings-section__heading">
           <div>
