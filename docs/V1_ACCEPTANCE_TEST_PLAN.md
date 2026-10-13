@@ -8,7 +8,7 @@ For each test, record the app version, commit SHA, date, operating system and ve
 
 ## GitHub access and scan evidence
 
-Use a fine-grained personal access token restricted to the sandbox repository and the read permissions listed in the [setup guide](../README.md#connect-github).
+Use a fine-grained personal access token restricted to the sandbox repository and the available read permissions listed in the [setup guide](../README.md#connect-github). If GitHub offers Checks: read, grant it; otherwise verify check-run coverage is labeled unavailable and do not substitute broader access.
 Secret-scanning alert reads also require the token owner to be an administrator of the repository or its organization. Use only a non-functional synthetic credential in the disposable sandbox; never seed a working secret.
 
 1. Connect with access to one sandbox repository and confirm the picker does not offer repositories outside the token's selection.
@@ -90,14 +90,14 @@ Fix safety, privacy, or misleading-finding problems before stable release. Add o
 
 Give every gate the stable ID shown below. Link each passed result to an immutable CI run or a redacted evidence note committed under `docs/acceptance-evidence/`. Keep a gate open if the test was skipped, run only with mocks, or produced ambiguous evidence. Never commit raw screenshots, logs, repository names, issue titles, or source from private-repository tests; keep those raw materials local and link only the sanitized result.
 
-| Gate ID             | Gate                                          | Result  | Evidence |
-| ------------------- | --------------------------------------------- | ------- | -------- |
-| CHROMATIC           | Chromatic run and visual review               | Pending |          |
-| PRIVATE_SCAN        | Private-repository permissions and scan       | Pending |          |
-| PARTIAL_PERMISSIONS | Partial permission and unavailable coverage   | Pending |          |
-| PR_CREATION         | Optional pull-request creation                | Pending |          |
-| REMEMBER_ME         | Remember me and secure-store failure          | Pending |          |
-| WINDOWS_INSTALL     | Windows install, upgrade, launch, and removal | Pending |          |
-| MACOS_INSTALL       | macOS install, upgrade, launch, and removal   | Pending |          |
-| LINUX_INSTALL       | Linux install, upgrade, launch, and removal   | Pending |          |
-| BETA_FEEDBACK       | Maintainer beta feedback and follow-ups       | Pending |          |
+| Gate ID             | Gate                                          | Result  | Evidence                                                                                                                                                               |
+| ------------------- | --------------------------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| CHROMATIC           | Chromatic run and visual review               | Passed  | [Main run 38485287178; Build 8 passed with 23 stories across 4 components, 0 visual changes](https://github.com/botelhodylan/maintainer-desk/actions/runs/38485287178) |
+| PRIVATE_SCAN        | Private-repository permissions and scan       | Pending |                                                                                                                                                                        |
+| PARTIAL_PERMISSIONS | Partial permission and unavailable coverage   | Pending |                                                                                                                                                                        |
+| PR_CREATION         | Optional pull-request creation                | Pending |                                                                                                                                                                        |
+| REMEMBER_ME         | Remember me and secure-store failure          | Pending |                                                                                                                                                                        |
+| WINDOWS_INSTALL     | Windows install, upgrade, launch, and removal | Pending |                                                                                                                                                                        |
+| MACOS_INSTALL       | macOS install, upgrade, launch, and removal   | Pending |                                                                                                                                                                        |
+| LINUX_INSTALL       | Linux install, upgrade, launch, and removal   | Pending |                                                                                                                                                                        |
+| BETA_FEEDBACK       | Maintainer beta feedback and follow-ups       | Pending |                                                                                                                                                                        |

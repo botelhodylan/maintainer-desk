@@ -7,7 +7,7 @@ This guide covers common connection, scan, storage, and pull request issues. Mai
 If Maintainer Desk cannot connect or does not list a repository:
 
 1. Check that the fine-grained personal access token is active and has access to the repositories you selected.
-2. Confirm the required read permissions in the [setup instructions](../README.md#connect-github). GitHub includes Metadata automatically.
+2. Confirm the available read permissions in the [setup instructions](../README.md#connect-github). GitHub includes Metadata automatically. If the token form does not offer Checks: read, continue without it; Maintainer Desk reports check-run coverage as unavailable. Do not widen the token to compensate.
 3. If the token was revoked or expired, create a new one and connect again.
 
 The token stays in memory unless you select **Remember me**. A read-only token cannot create a pull request.
@@ -20,7 +20,7 @@ Open the scan status banner and select **Review checks** to see which evidence i
 - **Rate limited:** Wait for GitHub's cooldown, then scan again.
 - **Limited workflow evidence:** Maintainer Desk analyzes at most 20 workflow files per repository and skips files over 256 KB. It reports missing evidence instead of declaring those checks clear.
 
-To fix missing permissions, update the fine-grained token's repository permissions and reconnect. Secret-scanning alert reads also require repository or organization administrator access. Public repositories and repositories without secret scanning may not return secret-alert data; Maintainer Desk marks this coverage unavailable instead of healthy. The scanner reads workflow files as data and never executes them.
+To fix missing permissions, update the fine-grained token's repository permissions and reconnect when GitHub offers the permission. Checks: read may be absent from the token form, in which case check-run coverage remains unavailable. Secret-scanning alert reads also require repository or organization administrator access. Public repositories and repositories without secret scanning may not return secret-alert data; Maintainer Desk marks this coverage unavailable instead of healthy. The scanner reads workflow files as data and never executes them.
 
 ## Offline snapshots and secure storage
 
