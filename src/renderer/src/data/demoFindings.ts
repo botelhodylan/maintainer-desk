@@ -41,6 +41,31 @@ export const demoRepositories: Repository[] = [
 
 export const demoFindings: Finding[] = [
   {
+    id: 'demo-secret-scanning-alert',
+    repositoryId: 'repo-102',
+    repositoryName: 'amber-labs/folio',
+    category: 'security',
+    severity: 'critical',
+    title: 'An active GitHub token may be exposed',
+    summary:
+      'GitHub has an unresolved secret-scanning alert. The matched value is not shown or saved.',
+    observedAt: '2026-10-12T11:06:00.000Z',
+    sourceUrl: 'https://github.com/amber-labs/folio/security/secret-scanning/12',
+    rationale:
+      'GitHub identified a credential-like value that has not been resolved in secret scanning.',
+    recommendedAction:
+      'Open the alert in GitHub. If the credential is real, revoke or rotate it and remove it from affected history as appropriate.',
+    confidence: 'high',
+    evidence: [
+      {
+        label: 'Secret scanning alert #12',
+        detail: 'active · config/settings.ts:28',
+        filePath: 'config/settings.ts',
+        sourceUrl: 'https://github.com/amber-labs/folio/security/secret-scanning/12',
+      },
+    ],
+  },
+  {
     id: 'demo-security-alert',
     repositoryId: 'repo-102',
     repositoryName: 'amber-labs/folio',

@@ -7,7 +7,7 @@ Run the [1.0 acceptance test plan](V1_ACCEPTANCE_TEST_PLAN.md) for the private-r
 ## Product promise
 
 - [x] Show failed Actions runs and failed default-branch checks.
-- [x] Show open Dependabot security alerts and Dependabot/Renovate update pull requests.
+- [x] Show open Dependabot, code-scanning, and secret-scanning security alerts, plus Dependabot/Renovate update pull requests.
 - [x] Identify missing root-level README, CONTRIBUTING, and license files.
 - [x] Surface older unanswered issues with a link to the original conversation.
 - [x] Inspect workflow YAML as data for selected high-impact GitHub Actions risks; never execute it.
@@ -28,6 +28,7 @@ Run the [1.0 acceptance test plan](V1_ACCEPTANCE_TEST_PLAN.md) for the private-r
 - [x] Test that Disconnect keeps the offline snapshot and Clear local data removes it only after explicit confirmation.
 - [ ] Verify OS credential storage on real supported platforms, including an opt-in save, restart restore, explicit revocation, and failure/recovery behavior.
 - [x] Review the privacy and security documents against the actual data stored, permissions requested, and each API response retained.
+- [x] Read secret-scanning alert metadata without persisting or displaying the matched secret value; label unavailable permissions and unsupported coverage as incomplete.
 
 ## Release quality and adoption
 

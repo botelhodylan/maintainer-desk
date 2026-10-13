@@ -8,6 +8,7 @@ const API_VERSION = '2022-11-28'
 const MAX_REPOSITORIES = 500
 const MAX_OPEN_ISSUES = 20
 const MAX_ISSUE_THREADS_TO_READ = 8
+const MAX_SECRET_SCANNING_ALERTS = 20
 const MAX_WORKFLOW_FILES = 20
 const MAX_WORKFLOW_FILE_BYTES = 256 * 1024
 const THREE_DAYS = 3 * 24 * 60 * 60 * 1000
@@ -212,6 +213,25 @@ function isWorkflowFileContent(value: unknown): value is { content: string; enco
   )
 }
 
+function secretAlertFileLocation(
+  location: unknown,
+): { path: string; startLine?: number } | undefined {
+  if (
+    typeof location !== 'object' ||
+    location === null ||
+    !('path' in location) ||
+    typeof location.path !== 'string'
+  ) {
+    return undefined
+  }
+  return {
+    path: location.path,
+    ...('start_line' in location && typeof location.start_line === 'number'
+      ? { startLine: location.start_line }
+      : {}),
+  }
+}
+
 function workflowAuditUnavailableFinding(
   repo: Repository,
   rule: string,
@@ -296,6 +316,7 @@ export async function scanRepository(
     checksResult,
     alertsResult,
     codeScanningResult,
+    secretScanningResult,
     dependencyPrsResult,
     issuesResult,
   ] = await Promise.all([
@@ -321,6 +342,14 @@ export async function scanRepository(
     ),
     safely(() =>
       client.rest.codeScanning.listAlertsForRepo({
+        owner,
+        repo: name,
+        state: 'open',
+        per_page: 100,
+      }),
+    ),
+    safely(() =>
+      client.rest.secretScanning.listAlertsForRepo({
         owner,
         repo: name,
         state: 'open',
@@ -899,6 +928,108 @@ export async function scanRepository(
       recommendedAction: codeScanningResult.rateLimited
         ? 'Wait for GitHub’s rate-limit cooldown to pass, then scan again.'
         : 'Check whether code scanning is enabled and, if it is, grant the token Code scanning alerts: read access.',
+    })
+  }
+
+  if (secretScanningResult.value) {
+    const secretResponse = secretScanningResult.value
+    const returnedAlertCount = secretResponse.data.length
+    const secretAlerts = secretResponse.data.map((alert) => ({
+      number: alert.number,
+      secretType: alert.secret_type_display_name || alert.secret_type || 'Secret',
+      validity: alert.validity,
+      htmlUrl: alert.html_url,
+      observedAt: alert.updated_at ?? alert.created_at ?? observedAt,
+      location: secretAlertFileLocation(alert.first_location_detected),
+    }))
+    secretResponse.data.length = 0
+    secretScanningResult.value = undefined
+
+    for (const alert of secretAlerts.slice(0, MAX_SECRET_SCANNING_ALERTS)) {
+      const locationDetail = alert.location
+        ? `${alert.location.path}${alert.location.startLine ? `:${alert.location.startLine}` : ''}`
+        : 'Location unavailable'
+      const severity: Finding['severity'] =
+        alert.validity === 'active' ? 'critical' : alert.validity === 'inactive' ? 'medium' : 'high'
+
+      findings.push({
+        id: `${id}-secret-scanning-${alert.number}`,
+        repositoryId: id,
+        repositoryName: `${owner}/${name}`,
+        category: 'security',
+        severity,
+        title: `${alert.secretType} may be exposed`,
+        summary:
+          'GitHub has an unresolved secret-scanning alert. The matched value is not shown or saved.',
+        observedAt: alert.observedAt,
+        sourceUrl: alert.htmlUrl,
+        rationale:
+          'GitHub identified a credential-like value that has not been resolved in secret scanning.',
+        recommendedAction:
+          'Open the alert in GitHub. If the credential is real, revoke or rotate it and remove it from affected history as appropriate.',
+        confidence: 'high',
+        evidence: [
+          {
+            label: `Secret scanning alert #${alert.number}`,
+            detail: `${alert.validity ?? 'Validity unknown'} · ${locationDetail}`,
+            sourceUrl: alert.htmlUrl,
+            ...(alert.location ? { filePath: alert.location.path } : {}),
+          },
+        ],
+      })
+    }
+
+    if (returnedAlertCount > MAX_SECRET_SCANNING_ALERTS) {
+      findings.push({
+        id: `${id}-secret-scanning-limited`,
+        repositoryId: id,
+        repositoryName: `${owner}/${name}`,
+        category: 'security',
+        severity: 'info',
+        title: 'Secret-scanning results are limited',
+        summary: `Only the newest ${MAX_SECRET_SCANNING_ALERTS} open alerts are shown; additional alerts need review.`,
+        observedAt,
+        sourceUrl: `${htmlUrl}/security/secret-scanning`,
+        rationale:
+          'The queue limits secret-scanning findings so a large alert set stays reviewable.',
+        recommendedAction:
+          'Open the complete secret-scanning alert list in GitHub and review the remaining alerts.',
+        confidence: 'high',
+        coverageIssue: 'limited',
+        evidence: [
+          {
+            label: 'Secret scanning coverage',
+            detail: `${returnedAlertCount} open alerts were returned; the queue shows the newest ${MAX_SECRET_SCANNING_ALERTS}.`,
+            sourceUrl: `${htmlUrl}/security/secret-scanning`,
+          },
+        ],
+      })
+    }
+  } else if (secretScanningResult.failed) {
+    const secretScanningUnavailable = unavailableFinding(
+      repo,
+      'security',
+      requestFailureMessage(
+        secretScanningResult,
+        'Secret scanning alerts need Secret scanning alerts: read access and a repository administrator account.',
+        'GitHub did not provide secret-scanning alert data for this repository.',
+      ),
+      coverageIssueForRequest(secretScanningResult),
+    )
+    findings.push({
+      ...secretScanningUnavailable,
+      id: `${id}-secret-scanning-unavailable`,
+      title: secretScanningResult.rateLimited
+        ? 'GitHub rate-limited secret-scanning alerts'
+        : 'Secret-scanning alerts could not be read',
+      sourceUrl: `${htmlUrl}/security/secret-scanning`,
+      recommendedAction: secretScanningResult.rateLimited
+        ? 'Wait for GitHub’s rate-limit cooldown to pass, then scan again.'
+        : secretScanningResult.status === 403
+          ? 'Grant Secret scanning alerts: read access and connect with a repository administrator account, then scan again.'
+          : secretScanningResult.status === 404
+            ? 'GitHub does not provide this alert endpoint for public repositories or repositories where secret scanning is disabled. Confirm whether the repository is eligible, then scan again.'
+            : 'Confirm secret scanning is enabled and that GitHub supports alert access for this repository, then scan again.',
     })
   }
 

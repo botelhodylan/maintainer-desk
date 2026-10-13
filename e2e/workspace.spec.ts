@@ -146,6 +146,25 @@ test('connects, selects one repository, scans, and inspects an evidence-backed f
   await expect(page.getByText(/separate one-time token/)).toBeVisible()
 })
 
+test('explains secret-scanning alerts without showing a matched secret value', async ({ page }) => {
+  await page.goto('/')
+  await expect(page.getByText('Sample workspace')).toBeVisible()
+  await page.getByRole('button', { name: 'Security', exact: true }).click()
+  await page.getByRole('button', { name: /An active GitHub token may be exposed/ }).click()
+
+  await expect(
+    page.getByRole('heading', { name: 'An active GitHub token may be exposed' }),
+  ).toBeVisible()
+  await expect(page.getByText('active · config/settings.ts:28')).toBeVisible()
+  await expect(
+    page
+      .getByRole('region', { name: 'Finding details' })
+      .getByText(/matched value is not shown or saved/),
+  ).toBeVisible()
+  const securityFindingAudit = await new AxeBuilder({ page }).analyze()
+  expect(securityFindingAudit.violations).toEqual([])
+})
+
 test('keeps the dashboard and connection dialog keyboard and contrast accessible', async ({
   page,
 }) => {

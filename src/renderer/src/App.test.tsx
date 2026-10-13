@@ -110,6 +110,8 @@ describe('Maintainer Desk workspace', () => {
         /Contents, Actions, Checks, Issues, Pull requests, Dependabot alerts, and Code scanning alerts/,
       ),
     ).toBeInTheDocument()
+    expect(screen.getByText(/Optional: Secret scanning alerts: read/)).toBeInTheDocument()
+    expect(screen.getByText(/response can contain matched secret values/)).toBeInTheDocument()
     expect(screen.getByRole('checkbox', { name: /Remember me/ })).toBeEnabled()
   })
 

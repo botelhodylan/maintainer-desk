@@ -37,6 +37,7 @@ function fakeClient(overrides: Record<string, unknown> = {}): GitHubClient {
     checks: { listForRef: vi.fn().mockResolvedValue({ data: { check_runs: [] } }) },
     dependabot: { listAlertsForRepo: vi.fn().mockResolvedValue({ data: [] }) },
     codeScanning: { listAlertsForRepo: vi.fn().mockResolvedValue({ data: [] }) },
+    secretScanning: { listAlertsForRepo: vi.fn().mockResolvedValue({ data: [] }) },
     issues: {
       listForRepo: vi.fn().mockResolvedValue({ data: [] }),
       listComments: vi.fn().mockResolvedValue({ data: [] }),
@@ -334,6 +335,128 @@ describe('read-only repository scan', () => {
     expect(unavailable?.summary).toContain('may be disabled')
     expect(unavailable?.title).toBe('Code scanning alerts could not be read')
     expect(unavailable?.coverageIssue).toBe('unavailable')
+  })
+
+  it('surfaces secret alert metadata without retaining the matched value', async () => {
+    const client = fakeClient()
+    const secretScanning = client.rest.secretScanning as unknown as {
+      listAlertsForRepo: ReturnType<typeof vi.fn>
+    }
+    const apiResponse = {
+      data: [
+        {
+          number: 12,
+          state: 'open',
+          secret_type: 'github_personal_access_token',
+          secret_type_display_name: 'GitHub personal access token',
+          secret: 'SENTINEL_SECRET_VALUE_DO_NOT_RETAIN',
+          validity: 'active',
+          html_url: 'https://github.com/owner/sample/security/secret-scanning/12',
+          created_at: '2026-10-11T09:00:00.000Z',
+          updated_at: '2026-10-12T09:00:00.000Z',
+          first_location_detected: {
+            path: 'config/example.ts',
+            start_line: 17,
+          },
+        },
+      ],
+    }
+    secretScanning.listAlertsForRepo.mockResolvedValue(apiResponse)
+
+    const findings = await scanRepository(client, repository, 'maintainer')
+    const secretFinding = findings.find((finding) => finding.id === '456-secret-scanning-12')
+
+    expect(secretFinding).toMatchObject({
+      category: 'security',
+      severity: 'critical',
+      title: 'GitHub personal access token may be exposed',
+      sourceUrl: 'https://github.com/owner/sample/security/secret-scanning/12',
+      evidence: [
+        expect.objectContaining({
+          filePath: 'config/example.ts',
+          detail: 'active · config/example.ts:17',
+        }),
+      ],
+    })
+    expect(JSON.stringify(findings)).not.toContain('SENTINEL_SECRET_VALUE_DO_NOT_RETAIN')
+    expect(apiResponse.data).toEqual([])
+    expect(secretScanning.listAlertsForRepo).toHaveBeenCalledWith({
+      owner: 'owner',
+      repo: 'sample',
+      state: 'open',
+      per_page: 100,
+    })
+  })
+
+  it('marks secret scanning unavailable when alert access is denied', async () => {
+    const client = fakeClient()
+    const secretScanning = client.rest.secretScanning as unknown as {
+      listAlertsForRepo: ReturnType<typeof vi.fn>
+    }
+    secretScanning.listAlertsForRepo.mockRejectedValue(
+      Object.assign(new Error('forbidden'), { status: 403 }),
+    )
+
+    const findings = await scanRepository(client, repository, 'maintainer')
+    const unavailable = findings.find((finding) => finding.id === '456-secret-scanning-unavailable')
+
+    expect(unavailable).toMatchObject({
+      severity: 'info',
+      coverageIssue: 'unavailable',
+      summary: expect.stringContaining('repository administrator'),
+    })
+    expect(JSON.stringify(unavailable)).not.toContain('forbidden')
+  })
+
+  it('labels public or unconfigured secret scanning as unavailable', async () => {
+    const client = fakeClient()
+    const secretScanning = client.rest.secretScanning as unknown as {
+      listAlertsForRepo: ReturnType<typeof vi.fn>
+    }
+    secretScanning.listAlertsForRepo.mockRejectedValue(
+      Object.assign(new Error('not found'), { status: 404 }),
+    )
+
+    const findings = await scanRepository(client, repository, 'maintainer')
+    const unavailable = findings.find((finding) => finding.id === '456-secret-scanning-unavailable')
+
+    expect(unavailable).toMatchObject({
+      title: 'Secret-scanning alerts could not be read',
+      coverageIssue: 'unavailable',
+      recommendedAction: expect.stringContaining('public repositories'),
+    })
+  })
+
+  it('caps large secret-alert sets and marks the remaining coverage limited', async () => {
+    const client = fakeClient()
+    const secretScanning = client.rest.secretScanning as unknown as {
+      listAlertsForRepo: ReturnType<typeof vi.fn>
+    }
+    secretScanning.listAlertsForRepo.mockResolvedValue({
+      data: Array.from({ length: 21 }, (_, index) => ({
+        number: index + 1,
+        state: 'open',
+        secret_type: 'generic_api_key',
+        secret_type_display_name: 'Generic API key',
+        validity: 'unknown',
+        html_url: `https://github.com/owner/sample/security/secret-scanning/${index + 1}`,
+        created_at: '2026-10-11T09:00:00.000Z',
+        first_location_detected: null,
+      })),
+    })
+
+    const findings = await scanRepository(client, repository, 'maintainer')
+
+    expect(findings.filter((finding) => finding.id.startsWith('456-secret-scanning-')).length).toBe(
+      21,
+    )
+    expect(findings).toContainEqual(
+      expect.objectContaining({
+        id: '456-secret-scanning-limited',
+        coverageIssue: 'limited',
+        title: 'Secret-scanning results are limited',
+      }),
+    )
   })
 
   it('marks rate-limited data separately without retaining response headers', async () => {

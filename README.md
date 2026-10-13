@@ -23,7 +23,7 @@ Maintainers often inspect Actions, Dependabot, checks, repository files, and iss
 | Area          | Current signal                                                                                                                      |
 | ------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
 | Workflows     | Failed recent runs plus static checks for mutable action references, write-all permissions, and risky pull_request_target patterns. |
-| Security      | Open Dependabot vulnerability alerts and GitHub code scanning security alerts, with GitHub-provided severity where available.       |
+| Security      | Open Dependabot, code scanning, and secret scanning alerts, with GitHub-provided severity where available.                          |
 | Dependencies  | Open Dependabot or Renovate update pull requests, plus an optional weekly Dependabot setup suggestion for detected manifests.       |
 | Documentation | Missing root README, CONTRIBUTING guide, or license file.                                                                           |
 | Code quality  | Failed GitHub check runs on the default branch.                                                                                     |
@@ -51,6 +51,8 @@ Create a fine-grained personal access token limited to the repositories you want
 - Code scanning alerts
 
 Metadata is included automatically by GitHub. Maintainer Desk keeps the token in the Electron main process for the current session and encrypts local snapshots with OS-backed secure storage. **Remember me** is optional; if secure storage is unavailable, new snapshots stay in memory instead of being written to disk.
+
+For secret-scanning coverage, optionally grant **Secret scanning alerts: read**. GitHub requires the token owner to be an administrator of the repository or its organization, and may not provide this alert endpoint for public repositories or repositories where secret scanning is disabled. Maintainer Desk labels unavailable coverage instead of reporting a clean result. The response may contain a matched secret value; Maintainer Desk discards it and never shows or saves it.
 
 To open a pull request, review the local preview and then paste a separate one-time token with **Contents: read and write** and **Pull requests: read and write** for that repository. Maintainer Desk does not save this token or merge the pull request.
 

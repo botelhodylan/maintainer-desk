@@ -149,6 +149,12 @@ export default function ConnectionDialog({
                   Contents, Actions, Checks, Issues, Pull requests, Dependabot alerts, and Code
                   scanning alerts. Metadata is included automatically.
                 </p>
+                <p>
+                  Optional: Secret scanning alerts: read (repository administrator required). GitHub
+                  may not return alerts for public or unconfigured repositories. Its response can
+                  contain matched secret values; Maintainer Desk discards them before building
+                  findings and never shows or saves them.
+                </p>
               </div>
             </div>
             <label className="field-label" htmlFor="github-token">
@@ -201,8 +207,8 @@ export default function ConnectionDialog({
               </span>
             </label>
             <p className="privacy-copy">
-              Your scans and issue context stay on this computer. You can disconnect and clear the
-              local cache in Settings.
+              Findings stay on this computer. Matched secret values are never shown or saved. You
+              can disconnect and clear the local cache in Settings.
             </p>
             {error && (
               <p className="form-error" role="alert">

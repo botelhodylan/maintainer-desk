@@ -9,13 +9,14 @@ For each test, record the app version, commit SHA, date, operating system and ve
 ## GitHub access and scan evidence
 
 Use a fine-grained personal access token restricted to the sandbox repository and the read permissions listed in the [setup guide](../README.md#connect-github).
+Secret-scanning alert reads also require the token owner to be an administrator of the repository or its organization. Use only a non-functional synthetic credential in the disposable sandbox; never seed a working secret.
 
 1. Connect with access to one sandbox repository and confirm the picker does not offer repositories outside the token's selection.
 2. Select a private sandbox repository, scan it, and confirm findings link to the expected repository and file, issue, check, workflow, or alert evidence.
-3. Seed synthetic fixtures for a failed workflow/check, a missing project document, a stale unanswered issue, and an open dependency update pull request. Confirm each appears once with a clear next step.
+3. Seed synthetic fixtures for a failed workflow/check, a missing project document, a stale unanswered issue, an open dependency update pull request, and an open secret-scanning alert. Confirm each appears once with a clear next step; verify the secret alert shows only its type and location, never its matched value.
 4. Repeat with one required read permission removed. Confirm affected coverage is labeled unavailable or incomplete, never healthy; restore the permission and rescan.
 5. Disable code scanning on a fixture repository, then scan it. Confirm the UI explains that code-scanning evidence is unavailable rather than reporting a clean result.
-6. Inspect the local snapshot after scanning. Confirm it contains derived findings but not issue/comment bodies or a copy of repository source files.
+6. Inspect the local snapshot after scanning. Confirm it contains derived findings but not issue/comment bodies, matched secret values, or a copy of repository source files.
 
 ## Optional pull-request creation
 

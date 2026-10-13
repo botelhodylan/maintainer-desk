@@ -39,7 +39,7 @@ When maintaining one or more GitHub repositories, users want to see what deserve
 
 - Cross-platform desktop dashboard for Windows, macOS, and Linux.
 - Multi-repository overview and a prioritized action queue.
-- Signals for workflow failures, dependency/security findings, missing project documentation, and existing code-quality checks.
+- Signals for workflow failures, dependency/security findings (including secret-scanning alerts), missing project documentation, and existing code-quality checks.
 - Read open issue data and comments to surface stale or unanswered conversations with links to the original thread.
 - Suggest optional pull requests for a starter contribution guide and weekly Dependabot configuration when supported files are detected.
 - Show evidence, freshness, severity, confidence, and a suggested action for each finding.

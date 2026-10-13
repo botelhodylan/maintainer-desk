@@ -20,7 +20,7 @@ Open the scan status banner and select **Review checks** to see which evidence i
 - **Rate limited:** Wait for GitHub's cooldown, then scan again.
 - **Limited workflow evidence:** Maintainer Desk analyzes at most 20 workflow files per repository and skips files over 256 KB. It reports missing evidence instead of declaring those checks clear.
 
-To fix missing permissions, update the fine-grained token's repository permissions and reconnect. The scanner reads workflow files as data and never executes them.
+To fix missing permissions, update the fine-grained token's repository permissions and reconnect. Secret-scanning alert reads also require repository or organization administrator access. Public repositories and repositories without secret scanning may not return secret-alert data; Maintainer Desk marks this coverage unavailable instead of healthy. The scanner reads workflow files as data and never executes them.
 
 ## Offline snapshots and secure storage
 
