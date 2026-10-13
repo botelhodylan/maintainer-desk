@@ -80,6 +80,7 @@ describe('read-only repository scan', () => {
           number: 19,
           title: 'Private project question',
           body: 'Never retain this issue body',
+          comments: 2,
           html_url: 'https://github.com/owner/sample/issues/19',
           updated_at: '2026-10-01T00:00:00.000Z',
           user: { login: 'contributor' },
@@ -104,8 +105,41 @@ describe('read-only repository scan', () => {
     )
     const issueFinding = findings.find((finding) => finding.category === 'issues')
     expect(issueFinding?.title).toContain('#19')
+    expect(issueFinding?.evidence[0].detail).toContain('2 comments')
     expect(JSON.stringify(issueFinding)).not.toContain('Sensitive comment')
     expect(JSON.stringify(issueFinding)).not.toContain('Never retain')
+    expect(issues.listComments).toHaveBeenCalledWith(
+      expect.objectContaining({ sort: 'created', direction: 'desc', per_page: 1 }),
+    )
+  })
+
+  it('does not fetch comment bodies when an old issue has no comments', async () => {
+    const client = fakeClient()
+    const issues = client.rest.issues as unknown as {
+      listForRepo: ReturnType<typeof vi.fn>
+      listComments: ReturnType<typeof vi.fn>
+    }
+    issues.listForRepo.mockResolvedValue({
+      data: [
+        {
+          number: 20,
+          title: 'No comments yet',
+          comments: 0,
+          html_url: 'https://github.com/owner/sample/issues/20',
+          updated_at: '2026-10-01T00:00:00.000Z',
+        },
+      ],
+    })
+
+    const findings = await scanRepository(
+      client,
+      repository,
+      'maintainer',
+      new Date('2026-10-12T00:00:00.000Z'),
+    )
+    const issueFinding = findings.find((finding) => finding.category === 'issues')
+    expect(issueFinding?.evidence[0].detail).toContain('0 comments')
+    expect(issues.listComments).not.toHaveBeenCalled()
   })
 
   it('marks a permission-limited scan area unavailable instead of healthy', async () => {

@@ -950,27 +950,40 @@ export async function scanRepository(
     .slice(0, MAX_ISSUE_THREADS_TO_READ)
   const threads = await Promise.all(
     oldIssues.map(async (issue) => {
+      if (issue.comments === 0) {
+        return {
+          issue,
+          latestComment: undefined,
+          commentCount: 0,
+          needsReply: true,
+          commentsUnavailable: false,
+          commentsRateLimited: false,
+        }
+      }
       const result = await safely(() =>
         client.rest.issues.listComments({
           owner,
           repo: name,
           issue_number: issue.number,
-          per_page: 100,
+          sort: 'created',
+          direction: 'desc',
+          per_page: 1,
         }),
       )
       const comments = result.value?.data ?? []
-      const latestComment = comments.at(-1)
+      const latestComment = comments[0]
+      const commentCount = issue.comments ?? comments.length
       const latestAuthor = latestComment?.user?.login
       const maintainerReplied = Boolean(
         latestAuthor && (latestAuthor === owner || latestAuthor === accountLogin),
       )
-      const needsReply = !maintainerReplied && (comments.length === 0 || latestAuthor !== owner)
+      const needsReply = !maintainerReplied
       return {
         issue,
         latestComment,
-        comments,
+        commentCount,
         needsReply,
-        commentsUnavailable: result.failed,
+        commentsUnavailable: result.failed || (commentCount > 0 && !latestComment),
         commentsRateLimited: result.rateLimited,
       }
     }),
@@ -978,7 +991,7 @@ export async function scanRepository(
   for (const {
     issue,
     latestComment,
-    comments,
+    commentCount,
     needsReply,
     commentsUnavailable,
     commentsRateLimited,
@@ -1017,7 +1030,7 @@ export async function scanRepository(
       evidence: [
         {
           label: `Issue #${issue.number}`,
-          detail: `${comments.length} comments · last activity ${new Date(lastActivityAt).toLocaleDateString('en-US')}`,
+          detail: `${commentCount} comment${commentCount === 1 ? '' : 's'} · last activity ${new Date(lastActivityAt).toLocaleDateString('en-US')}`,
           sourceUrl: issue.html_url,
         },
       ],

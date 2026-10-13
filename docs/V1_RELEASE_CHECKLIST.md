@@ -13,7 +13,7 @@ Version 1.0 should deliver a dependable, private-by-default maintenance queue wi
 - [x] Include a demo workspace that works without a GitHub token.
 - [x] Include GitHub code-scanning security alerts, with honest unavailable states when code scanning is disabled or access is missing.
 - [x] Make scan time, stale cache, rate limits, partial permissions, and unsupported evidence easy to understand in the UI.
-- [ ] Keep category boundaries clear: dependency freshness comes from available Dependabot/Renovate alerts and PRs; code quality comes from GitHub check results. Version-registry comparison and in-app language linters stay out of 1.0.
+- [x] Keep category boundaries clear: dependency freshness comes from available Dependabot/Renovate alerts and PRs; code quality comes from GitHub check results. Version-registry comparison and in-app language linters stay out of 1.0.
 
 ## Safe fixes and privacy
 
@@ -22,16 +22,17 @@ Version 1.0 should deliver a dependable, private-by-default maintenance queue wi
 - [x] Ship two deterministic, reviewable PR fixes: a starter CONTRIBUTING guide and weekly Dependabot setup for detected supported manifests; reject stale previews or conflicting files without writing.
 - [ ] Verify selected-repository access, private-repository scans, missing permissions, and disconnect/cache deletion using a real GitHub test repository.
 - [ ] Verify session-only credentials, opt-in OS-backed “Remember me,” and failure behavior when the OS credential store is unavailable.
-- [ ] Review the privacy and security documents against the actual data stored, permissions requested, and each API response retained.
+- [x] Review the privacy and security documents against the actual data stored, permissions requested, and each API response retained.
 
 ## Release quality and adoption
 
-- [ ] Complete unit, component, API-mock, Playwright, accessibility, and production-build checks for the launch scope.
+- [x] Complete unit, component, API-mock, Playwright, accessibility, and production-build checks for the current launch scope.
 - [ ] Run Chromatic visual checks in CI after configuring `CHROMATIC_PROJECT_TOKEN`; Storybook must still build without it.
 - [ ] Do a maintainer beta with the owner's public and private repositories and a small group of external maintainers; fix confusing or unsafe findings before stable release.
 - [ ] Test clean install, launch, upgrade/replacement, and uninstall on Windows, macOS, and Linux. Document any operating-system warning for unsigned installers.
 - [ ] Publish setup, permission, troubleshooting, contribution, vulnerability-reporting, Apache-2.0 license, and release notes documentation.
-- [ ] Confirm required pull-request checks are active and publish only a version-matched tag from `main`.
+- [x] Require a pull request and all four quality/packaging checks before merging to `main`; keep checks up to date and block force pushes.
+- [x] Configure tagged releases to publish only version-matched tags that point to `main`. Publish the 1.0 tag only after the remaining launch gates are approved.
 
 ## Deliberately post-1.0
 
