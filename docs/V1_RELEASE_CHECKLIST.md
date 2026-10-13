@@ -35,6 +35,7 @@ Version 1.0 should deliver a dependable, private-by-default maintenance queue wi
 - [x] Require a pull request and all four quality/packaging checks before merging to `main`; keep checks up to date and block force pushes.
 - [x] Protect `v*` version tags from updates and deletion so releases stay tied to their original source commit.
 - [x] Configure tagged releases to publish only version-matched tags that point to `main`. Publish the 1.0 tag only after the remaining launch gates are approved.
+- [x] Unit-test release validation for exact package-version matching, annotated tags, and ancestry on `main`.
 
 ## Deliberately post-1.0
 

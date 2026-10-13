@@ -21,16 +21,12 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Match the tag to the app version
-        env:
-          RELEASE_TAG: ${{ github.ref_name }}
+      - name: Load the current main branch
         run: |
-          node -e 'const tag = process.env.RELEASE_TAG; const { version } = require("./package.json"); if (tag !== `v${version}`) { console.error(`Tag ${tag} does not match package.json version v${version}`); process.exit(1); }'
           git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
-          git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/main || {
-            echo "Release tags must point to a commit on main."
-            exit 1
-          }
+
+      - name: Validate the version, annotated tag, and main ancestry
+        run: node scripts/validate-release-tag.mjs
 
   package:
     name: Release package (${{ matrix.platform }})
