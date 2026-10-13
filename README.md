@@ -24,7 +24,7 @@ Maintainers often inspect Actions, Dependabot, checks, repository files, and iss
 | ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Workflows     | Latest completed run per workflow on the default branch, plus static checks for mutable action references, write-all permissions, and risky pull_request_target patterns. A full 100-run window is marked incomplete. |
 | Security      | Open Dependabot, code scanning, and secret scanning alerts, with GitHub-provided severity where available.                                                                                                            |
-| Dependencies  | Open Dependabot or Renovate update pull requests, plus an optional weekly Dependabot setup suggestion for detected manifests.                                                                                         |
+| Dependencies  | Open Dependabot or Renovate update pull requests, an optional weekly Dependabot setup suggestion, and default-off npm freshness checks for supported root lockfiles.                                                  |
 | Documentation | Missing root README, CONTRIBUTING guide, or license file.                                                                                                                                                             |
 | Code quality  | Failed GitHub check runs on the default branch.                                                                                                                                                                       |
 | Issues        | Older open issues whose latest visible comment may be waiting for a maintainer response.                                                                                                                              |
@@ -32,6 +32,8 @@ Maintainers often inspect Actions, Dependabot, checks, repository files, and iss
 An unavailable, rate-limited, or partially analyzed area is labeled **incomplete**. Maintainer Desk does not treat missing permissions or unknown evidence as a clean result. Prioritization is deterministic and visible: severity, evidence confidence, then issue age.
 
 Workflow definitions are parsed locally as data and are never executed. The audit reviews at most 20 YAML workflow files per repository, up to 256 KB each. Findings keep the rule and file path, not the workflow contents; files beyond those limits or unavailable files are explicitly marked as incomplete.
+
+Direct npm version checks are optional and off by default. After enabling them in Settings and confirming the disclosure, Maintainer Desk sends supported root-level direct package names to the public npm registry and compares returned versions on your device. Workspace lockfiles are marked incomplete. Package names can be confidential; the registry can see your network address and request times. Other ecosystems continue to use Dependabot and Renovate signals.
 
 ## Try the sample workspace
 

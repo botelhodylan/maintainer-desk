@@ -13,6 +13,7 @@ const EMPTY_SNAPSHOT: LocalSnapshot = {
   selectedRepositoryIds: [],
   findings: [],
   lastScanAt: null,
+  registryChecksEnabled: false,
 }
 const ENCRYPTED_SNAPSHOT_PREFIX = 'MAINTAINER_DESK_SNAPSHOT_V1:'
 
@@ -48,6 +49,7 @@ function parseSnapshot(serialized: string): LocalSnapshot {
       ? parsed.selectedRepositoryIds.filter((id): id is string => typeof id === 'string')
       : [],
     lastScanAt: typeof parsed.lastScanAt === 'string' ? parsed.lastScanAt : null,
+    registryChecksEnabled: parsed.registryChecksEnabled === true,
   }
 }
 

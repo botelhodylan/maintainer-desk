@@ -31,6 +31,7 @@ import FindingRow from './components/FindingRow'
 import FixPreviewDialog from './components/FixPreviewDialog'
 import PullRequestDialog from './components/PullRequestDialog'
 import ScanStatusBanner from './components/ScanStatusBanner'
+import DependencyRegistrySetting from './components/DependencyRegistrySetting'
 import { getScanFreshness } from './utils/scanFreshness'
 
 type Route = 'queue' | 'repositories' | 'settings'
@@ -235,6 +236,25 @@ export default function App() {
     setSelectedFindingId('')
     setRoute('queue')
     setNotice('Local repository data and credentials were cleared.')
+  }
+
+  async function handleRegistryChecksToggle(enabled: boolean) {
+    try {
+      const result = await window.maintainerDesk.setRegistryChecksEnabled({
+        enabled,
+        confirmed: enabled,
+      })
+      await refreshState()
+      setNotice(
+        result
+          ? 'Public npm registry checks enabled. Scan again to compare supported lockfiles.'
+          : enabled
+            ? 'Public registry checks remain off.'
+            : 'Public registry checks disabled; registry findings were removed.',
+      )
+    } catch {
+      setNotice('The dependency freshness setting could not be saved.')
+    }
   }
 
   function openFindingAction() {
@@ -458,6 +478,7 @@ export default function App() {
             onDisconnect={() => void handleDisconnect()}
             onClear={() => void handleClearData()}
             onConnect={() => setConnectOpen(true)}
+            onToggleRegistryChecks={(enabled) => void handleRegistryChecksToggle(enabled)}
           />
         ) : route === 'repositories' ? (
           <RepositoriesPage
@@ -716,11 +737,13 @@ function SettingsPage({
   onDisconnect,
   onClear,
   onConnect,
+  onToggleRegistryChecks,
 }: {
   state: AppState
   onDisconnect: () => void
   onClear: () => void
   onConnect: () => void
+  onToggleRegistryChecks: (enabled: boolean) => void
 }) {
   return (
     <main className="settings-content">
@@ -815,6 +838,10 @@ function SettingsPage({
           </span>
         </div>
       </section>
+      <DependencyRegistrySetting
+        enabled={state.snapshot.registryChecksEnabled}
+        onToggle={onToggleRegistryChecks}
+      />
       <section className="settings-section">
         <div className="settings-section__heading">
           <div>

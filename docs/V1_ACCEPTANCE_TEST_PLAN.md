@@ -18,6 +18,13 @@ Secret-scanning alert reads also require the token owner to be an administrator 
 5. Disable code scanning on a fixture repository, then scan it. Confirm the UI explains that code-scanning evidence is unavailable rather than reporting a clean result.
 6. Inspect the local snapshot after scanning. Confirm it contains derived findings but not issue/comment bodies, matched secret values, or a copy of repository source files.
 
+## Optional npm registry checks
+
+1. Confirm checks start off, declining the first native consent prompt keeps them off, and a scan makes no npm registry requests.
+2. Enable checks for a sandbox repository with a supported root lockfile. Confirm requests go only to `registry.npmjs.org` and contain package names but no installed versions, repository name, source, or GitHub token.
+3. Confirm the app compares versions locally, reports workspace, unsupported, or custom registry entries as incomplete, and never treats failed lookups as current.
+4. Disable checks during a scan. Confirm outstanding requests are cancelled, registry findings are removed, and GitHub dependency alerts and update pull requests remain.
+
 ## Optional pull-request creation
 
 Use a separate sandbox repository and a separate one-time token with only the required write permissions.

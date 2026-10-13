@@ -63,6 +63,7 @@ const privateSnapshot: LocalSnapshot = {
   selectedRepositoryIds: ['private-1'],
   findings: [],
   lastScanAt: '2026-10-12T12:00:00.000Z',
+  registryChecksEnabled: false,
 }
 
 let userDataPath: string
@@ -158,6 +159,23 @@ describe('encrypted local snapshot persistence', () => {
     })
   })
 
+  it('persists the opt-in registry setting in the encrypted snapshot', async () => {
+    const snapshot = { ...privateSnapshot, registryChecksEnabled: true }
+    await expect(writeSnapshot(snapshot)).resolves.toBe(true)
+    await expect(readSnapshot()).resolves.toEqual({ snapshot, storageStatus: 'secure' })
+  })
+
+  it('defaults older snapshots to public registry checks off', async () => {
+    const legacySnapshot = JSON.parse(JSON.stringify(privateSnapshot)) as Record<string, unknown>
+    delete legacySnapshot.registryChecksEnabled
+    await writeFile(join(userDataPath, 'snapshot.json'), JSON.stringify(legacySnapshot), 'utf8')
+
+    await expect(readSnapshot()).resolves.toMatchObject({
+      snapshot: { registryChecksEnabled: false },
+      storageStatus: 'secure',
+    })
+  })
+
   it('migrates a legacy plaintext snapshot only after encrypted replacement succeeds', async () => {
     await writeFile(join(userDataPath, 'snapshot.json'), JSON.stringify(privateSnapshot), 'utf8')
 
@@ -197,7 +215,13 @@ describe('encrypted local snapshot persistence', () => {
     storageMock.secureAvailable = false
 
     await expect(readSnapshot()).resolves.toMatchObject({
-      snapshot: { repositories: [], findings: [], selectedRepositoryIds: [], lastScanAt: null },
+      snapshot: {
+        repositories: [],
+        findings: [],
+        selectedRepositoryIds: [],
+        lastScanAt: null,
+        registryChecksEnabled: false,
+      },
       storageStatus: 'locked',
     })
     await expect(readFile(join(userDataPath, 'snapshot.json'), 'utf8')).resolves.toContain(

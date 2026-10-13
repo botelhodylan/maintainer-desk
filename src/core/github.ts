@@ -2,6 +2,17 @@ import { Octokit } from '@octokit/rest'
 import { randomUUID } from 'node:crypto'
 import type { Finding, GitHubAccount, PullRequestResult, Repository } from './types'
 import { createDependabotConfig, detectDependabotEcosystems } from './dependabotConfig'
+import {
+  auditNpmDependencies,
+  dependencyManifestExists,
+  npmDependencyManifestExists,
+  otherEcosystemCoverageFinding,
+  otherEcosystemDependencyManifestExists,
+  registryChecksDisabledFinding,
+  registryChecksUnavailableFinding,
+  registryLockfilePaths,
+  type DependencyRegistryFetch,
+} from './dependencyFreshness'
 import { auditWorkflowYaml } from './workflowAudit'
 
 const API_VERSION = '2022-11-28'
@@ -214,6 +225,19 @@ function isWorkflowFileContent(value: unknown): value is { content: string; enco
   )
 }
 
+function decodeGithubFileContent(value: unknown, maxBytes: number): string | undefined {
+  if (!isWorkflowFileContent(value) || value.encoding !== 'base64') return undefined
+  const encoded = value.content.replace(/\s/g, '')
+  if (
+    encoded.length > Math.ceil((maxBytes * 4) / 3) ||
+    !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(encoded)
+  )
+    return undefined
+  const decoded = Buffer.from(encoded, 'base64')
+  if (decoded.byteLength > maxBytes) return undefined
+  return decoded.toString('utf8')
+}
+
 function secretAlertFileLocation(
   location: unknown,
 ): { path: string; startLine?: number } | undefined {
@@ -313,6 +337,10 @@ export async function scanRepository(
   repo: Repository,
   accountLogin: string | null,
   now = new Date(),
+  options: {
+    registryChecksEnabled?: boolean
+    registryFetch?: DependencyRegistryFetch
+  } = {},
 ): Promise<Finding[]> {
   const { owner, name, id, defaultBranch, htmlUrl } = repo
   const [
@@ -384,11 +412,12 @@ export async function scanRepository(
   ])
   const findings: Finding[] = []
   const observedAt = now.toISOString()
+  const rootFilePaths =
+    contentsResult.value && Array.isArray(contentsResult.value.data)
+      ? contentsResult.value.data.filter((item) => item.type === 'file').map((item) => item.name)
+      : []
 
   if (contentsResult.value && Array.isArray(contentsResult.value.data)) {
-    const rootFilePaths = contentsResult.value.data
-      .filter((item) => item.type === 'file')
-      .map((item) => item.name)
     const files = new Set(rootFilePaths.map((filePath) => filePath.toLowerCase()))
     const documentationChecks: Array<{ filenames: string[]; title: string; description: string }> =
       [
@@ -484,6 +513,76 @@ export async function scanRepository(
         coverageIssueForRequest(contentsResult),
       ),
     )
+  }
+
+  if (contentsResult.failed && options.registryChecksEnabled) {
+    findings.push(
+      registryChecksUnavailableFinding(
+        repo,
+        observedAt,
+        'The repository root could not be listed, so dependency lockfiles could not be discovered.',
+        coverageIssueForRequest(contentsResult),
+        undefined,
+        'root-list',
+      ),
+    )
+  } else if (dependencyManifestExists(rootFilePaths)) {
+    const hasNpmManifest = npmDependencyManifestExists(rootFilePaths)
+    const hasOtherEcosystemManifest = otherEcosystemDependencyManifestExists(rootFilePaths)
+    if (!options.registryChecksEnabled) {
+      if (hasNpmManifest) findings.push(registryChecksDisabledFinding(repo, observedAt))
+      else if (hasOtherEcosystemManifest)
+        findings.push(otherEcosystemCoverageFinding(repo, observedAt))
+    } else {
+      const lockfilePaths = registryLockfilePaths(rootFilePaths)
+      const lockfileResults = await Promise.all(
+        lockfilePaths.map(async (path) => ({
+          path,
+          result: await safely(() =>
+            client.rest.repos.getContent({ owner, repo: name, path, ref: defaultBranch }),
+          ),
+        })),
+      )
+      const lockfiles: Array<{ path: string; content: string }> = []
+      for (const { path, result } of lockfileResults) {
+        const content = result.value
+          ? decodeGithubFileContent(result.value.data, 512 * 1024)
+          : undefined
+        if (content === undefined) {
+          findings.push(
+            registryChecksUnavailableFinding(
+              repo,
+              observedAt,
+              result.failed
+                ? 'A supported npm lockfile could not be read from GitHub.'
+                : 'A supported npm lockfile was too large or was not available as base64 text.',
+              result.failed ? coverageIssueForRequest(result) : 'limited',
+              result.failed
+                ? undefined
+                : 'Review this lockfile manually or make a supported npm lockfile available in the repository.',
+              `lockfile-${encodeURIComponent(path)}`,
+            ),
+          )
+        } else {
+          lockfiles.push({ path, content })
+        }
+      }
+      if (
+        (lockfiles.length > 0 || lockfilePaths.length === 0) &&
+        (hasNpmManifest || lockfilePaths.length > 0)
+      ) {
+        findings.push(
+          ...(await auditNpmDependencies(
+            repo,
+            defaultBranch,
+            lockfiles,
+            observedAt,
+            options.registryFetch,
+          )),
+        )
+      }
+      if (hasOtherEcosystemManifest) findings.push(otherEcosystemCoverageFinding(repo, observedAt))
+    }
   }
 
   const hasGithubDirectory =

@@ -57,6 +57,85 @@ function fakeClient(overrides: Record<string, unknown> = {}): GitHubClient {
 }
 
 describe('read-only repository scan', () => {
+  it('does not read npm lockfile contents or contact a registry while checks are off', async () => {
+    const client = fakeClient()
+    const repos = client.rest.repos as unknown as {
+      getContent: ReturnType<typeof vi.fn>
+    }
+    repos.getContent.mockResolvedValue({
+      data: [
+        { name: 'package.json', type: 'file' },
+        { name: 'pnpm-lock.yaml', type: 'file' },
+      ],
+    })
+    const registryFetch = vi.fn()
+
+    const findings = await scanRepository(client, repository, 'maintainer', new Date(), {
+      registryFetch,
+    })
+
+    expect(repos.getContent).toHaveBeenCalledTimes(1)
+    expect(repos.getContent).not.toHaveBeenCalledWith(
+      expect.objectContaining({ path: 'pnpm-lock.yaml' }),
+    )
+    expect(registryFetch).not.toHaveBeenCalled()
+    expect(findings).toContainEqual(
+      expect.objectContaining({
+        id: '456-dependency-registry-opt-in',
+        title: 'Public registry checks are off',
+      }),
+    )
+  })
+
+  it('reads supported lockfiles from GitHub and uses the injected fixed-registry comparison', async () => {
+    const client = fakeClient()
+    const repos = client.rest.repos as unknown as {
+      getContent: ReturnType<typeof vi.fn>
+    }
+    const lockfile = `lockfileVersion: '9.0'\nimporters:\n  .:\n    dependencies:\n      sample-package:\n        specifier: ^1.0.0\n        version: 1.0.0\npackages:\n  sample-package@1.0.0:\n    resolution: {integrity: sha512-example}\n`
+    repos.getContent.mockImplementation(async ({ path }: { path: string }) => {
+      if (!path)
+        return {
+          data: [
+            { name: 'package.json', type: 'file' },
+            { name: 'pnpm-lock.yaml', type: 'file' },
+          ],
+        }
+      if (path === 'pnpm-lock.yaml')
+        return {
+          data: {
+            content: Buffer.from(lockfile, 'utf8').toString('base64'),
+            encoding: 'base64',
+          },
+        }
+      return { data: [] }
+    })
+    const registryFetch = vi.fn(async (input: string | URL) => {
+      expect(String(input)).toBe('https://registry.npmjs.org/sample-package')
+      return new Response(JSON.stringify({ 'dist-tags': { latest: '2.0.0' } }), { status: 200 })
+    })
+
+    const findings = await scanRepository(client, repository, 'maintainer', new Date(), {
+      registryChecksEnabled: true,
+      registryFetch,
+    })
+
+    expect(repos.getContent).toHaveBeenCalledWith({
+      owner: 'owner',
+      repo: 'sample',
+      path: 'pnpm-lock.yaml',
+      ref: 'main',
+    })
+    expect(registryFetch).toHaveBeenCalledOnce()
+    expect(String(registryFetch.mock.calls[0][0])).toBe('https://registry.npmjs.org/sample-package')
+    expect(findings).toContainEqual(
+      expect.objectContaining({
+        title: 'npm package sample-package has a newer version',
+        summary: expect.stringContaining('1.0.0'),
+      }),
+    )
+  })
+
   it('verifies remembered credentials without swallowing GitHub failures', async () => {
     const client = fakeClient()
     const users = client.rest.users as unknown as {

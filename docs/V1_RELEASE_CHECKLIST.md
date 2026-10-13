@@ -15,7 +15,7 @@ Run the [1.0 acceptance test plan](V1_ACCEPTANCE_TEST_PLAN.md) for the private-r
 - [x] Include a demo workspace that works without a GitHub token.
 - [x] Include GitHub code-scanning security alerts, with honest unavailable states when code scanning is disabled or access is missing.
 - [x] Make scan time, stale cache, rate limits, partial permissions, and unsupported evidence easy to understand in the UI.
-- [x] Keep category boundaries clear: dependency freshness comes from available Dependabot/Renovate alerts and PRs; code quality comes from GitHub check results. Version-registry comparison and in-app language linters stay out of 1.0.
+- [x] Keep category boundaries clear: dependency freshness comes from Dependabot/Renovate alerts and PRs plus opt-in direct checks for supported npm lockfiles; code quality comes from GitHub check results. Other package registries and in-app language linters stay out of 1.0.
 
 ## Safe fixes and privacy
 
@@ -28,6 +28,7 @@ Run the [1.0 acceptance test plan](V1_ACCEPTANCE_TEST_PLAN.md) for the private-r
 - [x] Test that Disconnect keeps the offline snapshot and Clear local data removes it only after explicit confirmation.
 - [ ] Verify OS credential storage on real supported platforms, including an opt-in save, restart restore, explicit revocation, and failure/recovery behavior.
 - [x] Review the privacy and security documents against the actual data stored, permissions requested, and each API response retained.
+- [x] Keep npm registry checks off by default; require an explicit confirmation before sending package names, compare installed versions locally, skip identified custom registry entries, and remove registry findings when the setting is disabled.
 - [x] Read secret-scanning alert metadata without persisting or displaying the matched secret value; label unavailable permissions and unsupported coverage as incomplete.
 
 ## Release quality and adoption

@@ -11,13 +11,20 @@ const demoState: AppState = {
   rememberedTokenIssue: null,
   canRemember: true,
   snapshotStorage: 'secure',
-  snapshot: { repositories: [], selectedRepositoryIds: [], findings: [], lastScanAt: null },
+  snapshot: {
+    repositories: [],
+    selectedRepositoryIds: [],
+    findings: [],
+    lastScanAt: null,
+    registryChecksEnabled: false,
+  },
 }
 
 const api: MaintainerDeskApi = {
   getState: vi.fn(async () => demoState),
   connect: vi.fn(async () => ({ ok: false as const, error: 'Invalid token' })),
   selectRepositories: vi.fn(async () => {}),
+  setRegistryChecksEnabled: vi.fn(async ({ enabled }) => enabled),
   scan: vi.fn(async () => ({
     ok: true,
     findings: [],
@@ -76,6 +83,45 @@ describe('Maintainer Desk workspace', () => {
     expect(
       screen.queryByRole('heading', { name: 'A vulnerable dependency needs an update' }),
     ).not.toBeInTheDocument()
+  })
+
+  it('explains and persists the opt-in public registry setting', async () => {
+    const user = userEvent.setup()
+    let registryChecksEnabled = false
+    const registryApi: MaintainerDeskApi = {
+      ...api,
+      getState: vi.fn(async () => ({
+        ...demoState,
+        snapshot: { ...demoState.snapshot, registryChecksEnabled },
+      })),
+      setRegistryChecksEnabled: vi.fn(async ({ enabled }) => {
+        registryChecksEnabled = enabled
+        return enabled
+      }),
+    }
+    Object.defineProperty(window, 'maintainerDesk', { configurable: true, value: registryApi })
+    render(<App />)
+
+    await user.click(await screen.findByRole('button', { name: 'Settings' }))
+    expect(screen.getByText(/Package names can be confidential/)).toBeInTheDocument()
+    expect(screen.getByText('OFF · no registry requests')).toBeInTheDocument()
+    const setting = screen.getByRole('switch', { name: 'Public npm registry checks' })
+    await user.click(setting)
+
+    expect(registryApi.setRegistryChecksEnabled).toHaveBeenCalledWith({
+      enabled: true,
+      confirmed: true,
+    })
+    expect(
+      await screen.findByRole('switch', { name: 'Public npm registry checks' }),
+    ).toHaveAttribute('aria-checked', 'true')
+
+    await user.click(screen.getByRole('switch', { name: 'Public npm registry checks' }))
+    expect(registryApi.setRegistryChecksEnabled).toHaveBeenLastCalledWith({
+      enabled: false,
+      confirmed: false,
+    })
+    expect(await screen.findByText('OFF · no registry requests')).toBeInTheDocument()
   })
 
   it('explains the weekly Dependabot preview without implying an automatic dependency change', async () => {
@@ -211,6 +257,7 @@ describe('Maintainer Desk workspace', () => {
         selectedRepositoryIds: [privateRepository.id],
         findings: [rateLimitedFinding],
         lastScanAt: '2026-10-12T12:00:00.000Z',
+        registryChecksEnabled: false,
       },
     }
     const liveApi: MaintainerDeskApi = {
@@ -249,6 +296,7 @@ describe('Maintainer Desk workspace', () => {
         selectedRepositoryIds: [privateRepository.id],
         findings: [rateLimitedFinding],
         lastScanAt: '2026-10-12T12:00:00.000Z',
+        registryChecksEnabled: false,
       },
     }
     const clearLocalData = vi.fn(async () => {
@@ -290,6 +338,7 @@ describe('Maintainer Desk workspace', () => {
         selectedRepositoryIds: [privateRepository.id],
         findings: [rateLimitedFinding],
         lastScanAt: new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString(),
+        registryChecksEnabled: false,
       },
     }
     const liveApi: MaintainerDeskApi = {
@@ -328,6 +377,7 @@ describe('Maintainer Desk workspace', () => {
         selectedRepositoryIds: [privateRepository.id],
         findings: [rateLimitedFinding],
         lastScanAt: new Date(Date.now() - 3 * 24 * 60 * 60 * 1000).toISOString(),
+        registryChecksEnabled: false,
       },
     }
     Object.defineProperty(window, 'maintainerDesk', {
@@ -371,6 +421,7 @@ describe('Maintainer Desk workspace', () => {
         selectedRepositoryIds: [privateRepository.id],
         findings: [rateLimitedFinding],
         lastScanAt: '2026-10-12T12:00:00.000Z',
+        registryChecksEnabled: false,
       },
     }
     Object.defineProperty(window, 'maintainerDesk', {

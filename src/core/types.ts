@@ -91,6 +91,7 @@ export interface LocalSnapshot {
   selectedRepositoryIds: string[]
   findings: Finding[]
   lastScanAt: string | null
+  registryChecksEnabled: boolean
 }
 
 export interface AppState {
@@ -122,6 +123,7 @@ export interface MaintainerDeskApi {
   getState(): Promise<AppState>
   connect(input: { token: string; rememberMe: boolean }): Promise<ConnectResult>
   selectRepositories(repositoryIds: string[]): Promise<void>
+  setRegistryChecksEnabled(input: { enabled: boolean; confirmed: boolean }): Promise<boolean>
   scan(): Promise<ScanResult>
   createPullRequest(input: {
     findingId: string

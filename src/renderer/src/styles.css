@@ -1457,6 +1457,57 @@ button:disabled {
   color: #d7dfed;
   font-size: 9px;
 }
+.registry-setting__copy {
+  flex: 1;
+  min-width: 0;
+}
+.registry-setting__copy p + p {
+  margin-top: 6px;
+}
+.registry-setting__copy strong {
+  font-size: 12px;
+}
+.registry-setting__copy p {
+  color: #aab6ca;
+  font-size: 12px;
+  line-height: 1.55;
+}
+.registry-setting__switch {
+  position: relative;
+  width: 44px;
+  height: 30px;
+  flex: 0 0 auto;
+  padding: 2px;
+  background: #263247;
+  border: 1px solid #3a4860;
+  border-radius: 999px;
+  cursor: pointer;
+  transition:
+    background-color 150ms ease,
+    border-color 150ms ease;
+}
+.registry-setting__switch span {
+  display: block;
+  width: 20px;
+  height: 20px;
+  background: #b3bdcf;
+  border-radius: 50%;
+  transition:
+    background-color 150ms ease,
+    transform 150ms ease;
+}
+.registry-setting__switch.is-on {
+  background: #1a765e;
+  border-color: #278d70;
+}
+.registry-setting__switch.is-on span {
+  background: #e9fff7;
+  transform: translateX(16px);
+}
+.registry-setting__switch:focus-visible {
+  outline: 2px solid #77d1eb;
+  outline-offset: 3px;
+}
 .settings-detail .button {
   min-height: 30px;
   font-size: 9px;

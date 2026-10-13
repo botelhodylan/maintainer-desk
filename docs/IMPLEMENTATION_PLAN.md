@@ -14,6 +14,7 @@
 - Store a token only for the current session by default. Add opt-in OS-backed persistence.
 - Read repository metadata, workflow/check results, Dependabot and code-scanning alerts, optional secret-scanning alerts, open issues, and issue comments. Keep secret-scanning values out of findings, logs, renderer state, and persisted snapshots.
 - Read GitHub code-scanning alerts where configured, and keep disabled or permission-limited results explicitly unavailable.
+- Offer default-off direct freshness checks for supported npm root lockfiles after a clear consent prompt; send package names only, compare versions locally, and mark unsupported ecosystems or partial coverage.
 - Parse repository health files and workflow definitions locally. Do not run repository-owned code.
 - Create a transparent deterministic priority queue with links to source evidence.
 - Handle missing permissions, private-repository access, API rate limits, stale data, and partial scans without treating unknown as healthy.

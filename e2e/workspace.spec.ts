@@ -67,6 +67,7 @@ test.beforeEach(async ({ page }) => {
         selectedRepositoryIds: [],
         findings: [],
         lastScanAt: null as string | null,
+        registryChecksEnabled: false,
       },
     }
     window.maintainerDesk = {
@@ -78,6 +79,10 @@ test.beforeEach(async ({ page }) => {
       },
       selectRepositories: async (ids: string[]) => {
         state.snapshot.selectedRepositoryIds = ids
+      },
+      setRegistryChecksEnabled: async ({ enabled }) => {
+        state.snapshot.registryChecksEnabled = enabled
+        return enabled
       },
       scan: async () => {
         const scannedAt = new Date().toISOString()
@@ -104,6 +109,7 @@ test.beforeEach(async ({ page }) => {
           selectedRepositoryIds: [],
           findings: [],
           lastScanAt: null,
+          registryChecksEnabled: false,
         }
       },
       openExternal: async () => true,
@@ -144,6 +150,25 @@ test('connects, selects one repository, scans, and inspects an evidence-backed f
   await page.getByRole('button', { name: /Continue to pull request/ }).click()
   await expect(page.getByRole('dialog', { name: 'Open a pull request' })).toBeVisible()
   await expect(page.getByText(/separate one-time token/)).toBeVisible()
+})
+
+test('keeps public npm registry requests off until the setting is enabled', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+
+  const setting = page.getByRole('switch', { name: 'Public npm registry checks' })
+  await expect(setting).toHaveAttribute('aria-checked', 'false')
+  await expect(page.getByText('OFF · no registry requests')).toBeVisible()
+  await setting.click()
+  await expect(setting).toHaveAttribute('aria-checked', 'true')
+  await expect(page.getByText('ON · npm requests enabled')).toBeVisible()
+  await setting.click()
+  await expect(setting).toHaveAttribute('aria-checked', 'false')
+  await page.setViewportSize({ width: 820, height: 760 })
+  await expect(setting).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
+    true,
+  )
 })
 
 test('explains secret-scanning alerts without showing a matched secret value', async ({ page }) => {
