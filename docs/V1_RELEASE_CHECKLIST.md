@@ -40,7 +40,7 @@ Run the [1.0 acceptance test plan](V1_ACCEPTANCE_TEST_PLAN.md) for the private-r
 - [x] Provide setup, permissions, troubleshooting, contribution, vulnerability-reporting, Apache-2.0 license, and release-process documentation; review generated release notes before a stable announcement.
 - [x] Require a pull request and all four quality/packaging checks before merging to `main`; keep checks up to date and block force pushes.
 - [x] Protect `v*` version tags from updates and deletion so releases stay tied to their original source commit.
-- [x] Configure tagged releases to publish only version-matched tags that point to `main`. Publish the 1.0 tag only after the remaining launch gates are approved.
+- [x] Configure tagged releases to create draft releases only for version-matched tags that point to `main`; publish the stable 1.0 draft only after the remaining launch gates are complete.
 - [x] Unit-test release validation for exact package-version matching, annotated tags, and ancestry on `main`.
 
 ## Deliberately post-1.0

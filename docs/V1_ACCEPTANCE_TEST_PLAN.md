@@ -46,7 +46,7 @@ Run on every supported operating system.
 
 ## Install, upgrade, launch, and remove
 
-Download the release-candidate installers from the tagged GitHub Actions release, verify `SHA256SUMS.txt`, and test on clean machines or clean user accounts.
+Download the release-candidate installers from the draft GitHub Release or tagged GitHub Actions artifacts, verify `SHA256SUMS.txt`, and test on clean machines or clean user accounts. Keep stable releases in draft state until every gate is complete and recorded.
 
 | Platform | Install and launch                                                                                                     | Upgrade or replace                                                                                                           | Remove and observe                                                                                                                       |
 | -------- | ---------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |

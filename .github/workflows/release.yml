@@ -1,4 +1,4 @@
-name: Publish desktop release
+name: Build draft desktop release
 
 on:
   push:
@@ -74,7 +74,7 @@ jobs:
           retention-days: 7
 
   publish:
-    name: Publish GitHub Release
+    name: Prepare draft GitHub Release
     needs: package
     runs-on: ubuntu-24.04
     permissions:
@@ -99,22 +99,9 @@ jobs:
           path: release-staging/linux
 
       - name: Prepare installer checksums
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p release-assets
-          shopt -s nullglob
-          cp release-staging/windows/*.exe release-assets/
-          cp release-staging/macos/*.dmg release-assets/
-          cp release-staging/linux/*.AppImage release-assets/
-          assets=(release-assets/*.exe release-assets/*.dmg release-assets/*.AppImage)
-          if (( ${#assets[@]} != 3 )); then
-            echo "Expected one Windows, one macOS, and one Linux installer; found ${#assets[@]}."
-            exit 1
-          fi
-          sha256sum "${assets[@]}" > release-assets/SHA256SUMS.txt
+        run: node scripts/prepare-release-assets.mjs
 
-      - name: Publish release with generated notes
+      - name: Create draft release for maintainer review
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
@@ -122,7 +109,7 @@ jobs:
           set -euo pipefail
           shopt -s nullglob
           assets=(release-assets/*.exe release-assets/*.dmg release-assets/*.AppImage)
-          flags=()
+          flags=(--draft)
           if [[ "$GITHUB_REF_NAME" == *-* ]]; then flags+=(--prerelease); fi
           gh release create "$GITHUB_REF_NAME" "${assets[@]}" release-assets/SHA256SUMS.txt \
             --verify-tag --generate-notes --title "$GITHUB_REF_NAME" "${flags[@]}"
