@@ -146,7 +146,7 @@ function unavailableFinding(
       coverageIssue === 'rate-limited'
         ? `${sectionName} were rate-limited`
         : coverageIssue === 'limited'
-          ? `${sectionName} are only partially available`
+          ? `${sectionName} were only partially checked`
           : `${sectionName} could not be read`,
     summary: message,
     observedAt: now,
@@ -154,20 +154,69 @@ function unavailableFinding(
     rationale:
       coverageIssue === 'rate-limited'
         ? 'GitHub temporarily limited these requests, so this area is marked incomplete rather than healthy.'
-        : 'The available GitHub evidence is incomplete, so this area is marked unavailable rather than healthy.',
+        : coverageIssue === 'limited'
+          ? 'The scan stopped at a configured limit, so this area may omit additional findings.'
+          : 'The available GitHub evidence is incomplete, so this area is marked unavailable rather than healthy.',
     recommendedAction:
       coverageIssue === 'rate-limited'
         ? 'Wait for GitHub’s rate-limit cooldown to pass, then scan again.'
-        : 'Check this token’s selected-repository access and read permissions, then scan again.',
+        : coverageIssue === 'limited'
+          ? `Review ${sectionName.toLowerCase()} directly on GitHub for items beyond the scan limit.`
+          : 'Check this token’s selected-repository access and read permissions, then scan again.',
     confidence: 'high',
     coverageIssue,
     evidence: [
       {
-        label: coverageIssue === 'rate-limited' ? 'Rate-limit status' : 'Access status',
+        label:
+          coverageIssue === 'rate-limited'
+            ? 'Rate-limit status'
+            : coverageIssue === 'limited'
+              ? 'Scan limit'
+              : 'Access status',
         detail:
           coverageIssue === 'rate-limited'
             ? 'GitHub temporarily limited API requests. Raw response details are not retained.'
-            : 'GitHub did not provide this data to the current read-only connection.',
+            : coverageIssue === 'limited'
+              ? 'The scan stopped at a configured limit. Additional data may not appear in this queue.'
+              : 'GitHub did not provide this data to the current read-only connection.',
+      },
+    ],
+  }
+}
+
+function hasNextPage(response: unknown): boolean {
+  if (typeof response !== 'object' || response === null || !('headers' in response)) return false
+  const headers = (response as { headers?: unknown }).headers
+  if (typeof headers !== 'object' || headers === null || !('link' in headers)) return false
+  const linkHeader = (headers as { link?: unknown }).link
+  if (typeof linkHeader !== 'string') return false
+  return linkHeader
+    .split(',')
+    .some((link) => /;\s*rel=(?:"next"|'next'|next)(?:\s*;|$)/i.test(link))
+}
+
+function issueCoverageLimitFinding(repo: Repository, observedAt: string): Finding {
+  return {
+    id: `${repo.id}-issues-limited`,
+    repositoryId: repo.id,
+    repositoryName: `${repo.owner}/${repo.name}`,
+    category: 'issues',
+    severity: 'info',
+    title: 'Issue follow-up coverage is limited',
+    summary: `This scan checks at most ${MAX_OPEN_ISSUES} open items and reads comments for up to ${MAX_ISSUE_THREADS_TO_READ} older issue threads. Other issues may also need a reply.`,
+    observedAt,
+    sourceUrl: `${repo.htmlUrl}/issues`,
+    rationale:
+      'Issue thread reads are capped to keep scans bounded, so this area is marked incomplete.',
+    recommendedAction:
+      'Review older open issues on GitHub for conversations that may be missing from this queue.',
+    confidence: 'high',
+    coverageIssue: 'limited',
+    evidence: [
+      {
+        label: 'Issue follow-up coverage',
+        detail: `The scan checks up to ${MAX_OPEN_ISSUES} open items and up to ${MAX_ISSUE_THREADS_TO_READ} older issue threads per repository.`,
+        sourceUrl: `${repo.htmlUrl}/issues`,
       },
     ],
   }
@@ -1214,10 +1263,21 @@ export async function scanRepository(
     )
   }
 
-  const issues = (issuesResult.value?.data ?? []).filter((issue) => !('pull_request' in issue))
-  const oldIssues = issues
-    .filter((issue) => now.getTime() - Date.parse(issue.updated_at) >= THREE_DAYS)
-    .slice(0, MAX_ISSUE_THREADS_TO_READ)
+  const issueRecords = issuesResult.value?.data ?? []
+  const issues = issueRecords.filter((issue) => !('pull_request' in issue))
+  const staleIssues = issues.filter(
+    (issue) => now.getTime() - Date.parse(issue.updated_at) >= THREE_DAYS,
+  )
+  const oldIssues = staleIssues.slice(0, MAX_ISSUE_THREADS_TO_READ)
+  const latestListedIssue = issueRecords[issueRecords.length - 1]
+  const latestListedIssueAt = latestListedIssue
+    ? Date.parse(latestListedIssue.updated_at)
+    : Number.NaN
+  const hasMorePotentiallyStaleIssues =
+    hasNextPage(issuesResult.value) &&
+    (!Number.isFinite(latestListedIssueAt) || now.getTime() - latestListedIssueAt >= THREE_DAYS)
+  const issueCoverageIsLimited =
+    staleIssues.length > MAX_ISSUE_THREADS_TO_READ || hasMorePotentiallyStaleIssues
   const threads = await Promise.all(
     oldIssues.map(async (issue) => {
       if (issue.comments === 0) {
@@ -1320,6 +1380,7 @@ export async function scanRepository(
         coverageIssueForRequest(issuesResult),
       ),
     )
+  if (issueCoverageIsLimited) findings.push(issueCoverageLimitFinding(repo, observedAt))
   return findings
 }
 

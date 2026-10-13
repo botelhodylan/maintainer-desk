@@ -64,6 +64,29 @@ const rateLimitedFinding: Finding = {
   evidence: [{ label: 'Workflow files', detail: 'Some workflow files could not be read.' }],
 }
 
+const limitedIssueFinding: Finding = {
+  id: `${privateRepository.id}-issues-limited`,
+  repositoryId: privateRepository.id,
+  repositoryName: 'maintainer/private-project',
+  category: 'issues',
+  severity: 'info',
+  title: 'Issue follow-up coverage is limited',
+  summary: 'Some older issue threads may be missing from this queue.',
+  observedAt: '2026-10-12T12:00:00.000Z',
+  sourceUrl: `${privateRepository.htmlUrl}/issues`,
+  rationale: 'Issue thread reads are capped to keep scans bounded.',
+  recommendedAction: 'Review older open issues on GitHub.',
+  confidence: 'high',
+  coverageIssue: 'limited',
+  evidence: [
+    {
+      label: 'Issue follow-up coverage',
+      detail: 'The scan checks up to 20 open items and up to 8 older issue threads per repository.',
+      sourceUrl: `${privateRepository.htmlUrl}/issues`,
+    },
+  ],
+}
+
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
@@ -357,7 +380,7 @@ describe('Maintainer Desk workspace', () => {
     expect(await screen.findByText('Last scan was 2 days ago')).toBeInTheDocument()
     expect(screen.getByText('Some results are incomplete')).toBeInTheDocument()
     expect(screen.getByText(/GitHub rate-limited some requests/)).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Review checks' }))
+    await user.click(screen.getByRole('button', { name: 'Review workflows' }))
     expect(
       screen.getByRole('heading', { name: 'GitHub rate-limited some workflow files' }),
     ).toBeInTheDocument()
@@ -365,6 +388,35 @@ describe('Maintainer Desk workspace', () => {
 
     await user.click(screen.getByRole('button', { name: 'Scan again' }))
     expect(liveApi.scan).toHaveBeenCalledOnce()
+  })
+
+  it('explains limited issue coverage and opens the relevant issue finding', async () => {
+    const user = userEvent.setup()
+    const state: AppState = {
+      ...demoState,
+      account: { login: 'maintainer', avatarUrl: '' },
+      connected: true,
+      snapshotStorage: 'secure',
+      snapshot: {
+        repositories: [privateRepository],
+        selectedRepositoryIds: [privateRepository.id],
+        findings: [limitedIssueFinding],
+        lastScanAt: new Date().toISOString(),
+        registryChecksEnabled: false,
+      },
+    }
+    Object.defineProperty(window, 'maintainerDesk', {
+      configurable: true,
+      value: { ...api, getState: vi.fn(async () => state) },
+    })
+    render(<App />)
+
+    const coverageStatus = await screen.findByRole('status', { name: 'Scan coverage status' })
+    expect(coverageStatus).toHaveTextContent('The scan reached a data limit')
+    await user.click(screen.getByRole('button', { name: 'Review issues' }))
+    expect(
+      screen.getByRole('heading', { name: 'Issue follow-up coverage is limited' }),
+    ).toBeInTheDocument()
   })
 
   it('labels a disconnected local snapshot as potentially out of date', async () => {
