@@ -16,6 +16,7 @@ Run the [1.0 acceptance test plan](V1_ACCEPTANCE_TEST_PLAN.md) for the private-r
 - [x] Include GitHub code-scanning security alerts, with honest unavailable states when code scanning is disabled or access is missing.
 - [x] Make scan time, stale cache, rate limits, partial permissions, and unsupported evidence easy to understand in the UI.
 - [ ] Prove private check-run access with the supported read-only credential path. GitHub's Checks API reference allows fine-grained tokens with Checks: read, but the PAT permission reference and the sandbox token form currently do not expose that permission; use read-only GitHub App authentication when PAT access is unavailable. Keep coverage explicitly unavailable whenever Checks: read is not granted.
+- [ ] Register the Maintainer Desk GitHub App with device flow, expiring user tokens, and only the documented read-only repository permissions; configure its public Client ID and slug as Actions variables and verify the packaged build exposes the App path.
 - [x] Keep category boundaries clear: dependency freshness comes from Dependabot/Renovate alerts and PRs plus opt-in direct checks for supported npm lockfiles; code quality comes from GitHub check results. Other package registries and in-app language linters stay out of 1.0.
 
 ## Safe fixes and privacy
@@ -25,6 +26,7 @@ Run the [1.0 acceptance test plan](V1_ACCEPTANCE_TEST_PLAN.md) for the private-r
 - [x] Ship two deterministic, reviewable PR fixes: a starter CONTRIBUTING guide and weekly Dependabot setup for detected supported manifests; reject stale previews or conflicting files without writing.
 - [x] Encrypt persisted local snapshots with OS-backed secure storage; keep new scans session-only when encryption is unavailable and visibly preserve any legacy plaintext cache until migration or deletion.
 - [ ] Verify selected-repository access, private-repository scans, missing permissions, and disconnect/cache deletion using a real GitHub test repository.
+- [ ] Verify GitHub App device authorization, read-only Checks access, rotating-token persistence, and revocation with the synthetic private sandbox; mocks do not satisfy this gate.
 - [x] Cover in automated user-flow tests: session-only by default, explicit Remember me, disabled Remember me when secure storage is unavailable, and session-only fallback after a storage failure.
 - [x] Test that Disconnect keeps the offline snapshot and Clear local data removes it only after explicit confirmation.
 - [ ] Verify OS credential storage on real supported platforms, including an opt-in save, restart restore, explicit revocation, and failure/recovery behavior.

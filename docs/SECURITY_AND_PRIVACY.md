@@ -22,10 +22,13 @@
 - **Disconnect** removes the active session and remembered token but keeps the offline snapshot. **Clear local data** deletes the encrypted or legacy snapshot and remembered token.
 - No product analytics or telemetry is collected by default.
 
+GitHub App device authorization sends the one-time device code and public Client ID directly to GitHub's OAuth endpoints. GitHub returns short-lived access and rotating refresh tokens to the desktop app; tokens stay in Electron's main process and are kept only in memory unless the user enables **Remember me**, in which case the OS-backed secure store encrypts them. The app does not contain a GitHub App client secret. The flow asks for no repository write permissions and requires users to install the GitHub App for the repositories they choose. Revoke the authorization from GitHub account settings at any time.
+
 ## GitHub access
 
 - Begin with selected repositories and read-only permissions.
 - Use read-only API access for repository metadata, Actions workflow runs, Dependabot, code scanning, and secret scanning alerts, dependency update pull requests, issues, and comments.
+- The optional GitHub App device flow also requests Checks: read. Its repository permissions are fixed by the Maintainer Desk GitHub App registration, and access is limited to repositories where the user has installed the app. Builds without the app's public Client ID and slug do not enable this path.
 - The fine-grained read token needs Metadata, Contents, Actions, Issues, Pull requests, Dependabot alerts, and Code scanning alerts set to read access for only the repositories you select. GitHub's [Checks API reference](https://docs.github.com/en/rest/checks/runs) documents fine-grained token access to check runs with Checks: read, but the [fine-grained PAT permission reference](https://docs.github.com/en/rest/authentication/permissions-required-for-fine-grained-personal-access-tokens) currently does not list a Checks permission. If GitHub does not offer Checks: read when a token is created, individual check-run findings are unavailable through that connection; Actions workflow runs remain available with Actions: read. Do not use a classic or broader token to work around the missing permission. A GitHub App can request read-only Checks access for check-run findings; see GitHub's [GitHub App permission reference](https://docs.github.com/en/rest/authentication/permissions-required-for-github-apps). Secret-scanning alerts are optional; grant Secret scanning alerts: read only if you want that coverage. GitHub requires a repository or organization administrator for those reads. Code or secret scanning may be unavailable when it is not enabled or supported for a repository; Maintainer Desk reports that state instead of treating it as clean.
 - Treat missing permissions and inaccessible data as “Unavailable,” never “Passed.”
 - Ask for additional write access only when the user enables pull-request creation.
@@ -37,6 +40,7 @@
 - Do not persist credentials unless the user enables “Remember me.”
 - Use operating-system-backed secure storage for saved credentials and snapshots; disable “Remember me” and disk snapshot persistence if secure storage is unavailable.
 - Keep secrets in the Electron main process; never expose them to renderer JavaScript, logs, crash reports, or URLs.
+- Keep GitHub App Client ID and slug as public build configuration only. Never compile a GitHub App client secret into the desktop application; the device flow and refresh requests do not use one.
 - Keep the separate write-enabled token in memory only for the pull-request request; never save it.
 - Provide a disconnect and local-data deletion control.
 

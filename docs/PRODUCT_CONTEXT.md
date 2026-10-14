@@ -46,6 +46,7 @@ When maintaining one or more GitHub repositories, users want to see what deserve
 - Show evidence, freshness, severity, confidence, and a suggested action for each finding.
 - Local persistence for derived findings and preferences, with clear cache deletion controls.
 - Optional “Remember me” using the operating system credential store.
+- Optional GitHub App device authorization with expiring, rotating user credentials and read-only repository permissions, including Checks when the app is configured.
 - Optional, explicit pull-request creation after a local diff preview; no silent writes.
 - Seeded demo mode so the product is useful without credentials and can be evaluated safely.
 

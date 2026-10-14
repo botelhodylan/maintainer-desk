@@ -16,6 +16,8 @@ Review Chromatic changes on the pull request before merging. `chromatic.config.j
 
 The repository temporarily holds TypeScript major updates in Dependabot because its current `typescript-eslint` parser does not support TypeScript 7. Remove the hold only after a compatible parser is selected and the complete CI matrix passes.
 
+Before a release candidate, configure the GitHub App and its two public Actions variables as described in [GitHub App setup](GITHUB_APP_SETUP.md). The packaging workflows embed the Client ID and slug so the installed app can offer device authorization. Missing variables intentionally leave the App path disabled. Never add the App client secret to a desktop build.
+
 The `main` branch requires pull requests, current results from all four checks, and resolved review conversations. Administrators follow the same rules; force pushes and branch deletion are disabled, and linear history is required. The repository accepts squash merges only and deletes merged branches automatically.
 
 An active repository ruleset protects version tags matching `v*` from updates and deletion. Create a new SemVer tag for a corrected release; do not move or reuse an existing version tag.

@@ -677,6 +677,8 @@ export default function App() {
       {connectOpen && (
         <ConnectionDialog
           canRemember={state.canRemember}
+          githubAppAuthAvailable={state.githubAppAuthAvailable}
+          githubAppInstallUrl={state.githubAppInstallUrl}
           initialSelection={selectedRepositoryIds}
           onClose={() => setConnectOpen(false)}
           onConnected={async () => {
