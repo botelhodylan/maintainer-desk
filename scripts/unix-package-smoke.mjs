@@ -77,10 +77,20 @@ async function launchAndVerify(executablePath, environment, profileDirectory) {
     env: environment,
     timeout: 60_000,
   })
+  const childProcess = app.process()
+  childProcess.stdout?.on('data', (output) => {
+    console.log(`[packaged app stdout] ${String(output).trimEnd()}`)
+  })
+  childProcess.stderr?.on('data', (output) => {
+    console.error(`[packaged app stderr] ${String(output).trimEnd()}`)
+  })
+  childProcess.once('exit', (code, signal) => {
+    console.log(`[packaged app exit] code=${code ?? 'null'} signal=${signal ?? 'none'}`)
+  })
 
   try {
     console.log('Waiting for the packaged app window.')
-    const page = await withTimeout(app.firstWindow(), 45_000, 'Waiting for the packaged app window')
+    const page = await app.firstWindow({ timeout: 45_000 })
     console.log('Verifying the first-run screen and disconnected state.')
     await expect(page.getByText('Sample workspace')).toBeVisible({ timeout: 30_000 })
     assert.equal(await page.title(), productName)
