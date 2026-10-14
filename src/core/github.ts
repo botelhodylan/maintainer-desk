@@ -19,7 +19,10 @@ const API_VERSION = '2022-11-28'
 const MAX_REPOSITORIES = 500
 const MAX_OPEN_ISSUES = 20
 const MAX_ISSUE_THREADS_TO_READ = 8
+const MAX_DEPENDABOT_ALERTS = 10
+const MAX_CODE_SCANNING_ALERTS = 10
 const MAX_SECRET_SCANNING_ALERTS = 20
+const MAX_DEPENDENCY_UPDATE_PRS = 10
 const MAX_WORKFLOW_RUNS = 100
 const CHECK_RUNS_PER_PAGE = 100
 const MAX_CHECK_RUN_PAGES = 5
@@ -224,6 +227,58 @@ function issueCoverageLimitFinding(repo: Repository, observedAt: string): Findin
   }
 }
 
+function boundedListCoverageFinding(
+  repo: Repository,
+  observedAt: string,
+  options: {
+    suffix: string
+    category: Finding['category']
+    title: string
+    listName: string
+    returnedCount: number
+    displayLimit: number
+    hasMorePages: boolean
+    sourceUrl: string
+    recommendedAction: string
+  },
+): Finding {
+  const pluralSuffix = options.returnedCount === 1 ? '' : 's'
+  const returnedLabel = `GitHub returned ${options.returnedCount} ${options.listName}${pluralSuffix} on the fetched page.`
+  const displayLabel =
+    options.returnedCount > options.displayLimit
+      ? ` The queue shows only ${options.displayLimit}.`
+      : ''
+  const nextPageLabel = options.hasMorePages
+    ? ' GitHub reported more pages, which may contain additional matching results.'
+    : options.returnedCount > options.displayLimit
+      ? ' Other matching results from this page are not shown.'
+      : ''
+
+  return {
+    id: `${repo.id}-${options.suffix}`,
+    repositoryId: repo.id,
+    repositoryName: `${repo.owner}/${repo.name}`,
+    category: options.category,
+    severity: 'info',
+    title: options.title,
+    summary: returnedLabel + displayLabel + nextPageLabel,
+    observedAt,
+    sourceUrl: options.sourceUrl,
+    rationale:
+      'The scan bounds result lists to keep the queue reviewable, so omitted or unvisited results may still need attention.',
+    recommendedAction: options.recommendedAction,
+    confidence: 'high',
+    coverageIssue: 'limited',
+    evidence: [
+      {
+        label: `${options.listName} coverage`,
+        detail: `${options.returnedCount} matching results on the fetched page; at most ${options.displayLimit} shown${options.hasMorePages ? '; additional pages were not read' : ''}.`,
+        sourceUrl: options.sourceUrl,
+      },
+    ],
+  }
+}
+
 async function safely<T>(request: () => Promise<T>): Promise<{
   value?: T
   failed: boolean
@@ -372,6 +427,29 @@ function secretAlertFileLocation(
 
 function isFailedWorkflowConclusion(conclusion: string | null): boolean {
   return conclusion === 'failure' || conclusion === 'timed_out' || conclusion === 'action_required'
+}
+
+function securityAlertSeverity(value: string | null | undefined): Finding['severity'] {
+  switch (value?.toLowerCase()) {
+    case 'critical':
+      return 'critical'
+    case 'high':
+      return 'high'
+    case 'low':
+      return 'low'
+    case 'medium':
+    case 'moderate':
+    default:
+      return 'medium'
+  }
+}
+
+function severityRank(severity: Finding['severity']): number {
+  return { critical: 5, high: 4, medium: 3, low: 2, info: 1 }[severity]
+}
+
+function secretAlertSeverity(validity: string | null | undefined): Finding['severity'] {
+  return validity === 'active' ? 'critical' : validity === 'inactive' ? 'medium' : 'high'
 }
 
 function workflowAuditUnavailableFinding(
@@ -1068,15 +1146,17 @@ export async function scanRepository(
   }
 
   if (alertsResult.value) {
-    for (const alert of alertsResult.value.data.slice(0, 10)) {
+    const dependabotAlerts = alertsResult.value.data
+    const dependabotHasMorePages = hasNextPage(alertsResult.value)
+    const prioritizedDependabotAlerts = [...dependabotAlerts].sort(
+      (left, right) =>
+        severityRank(securityAlertSeverity(right.security_advisory?.severity)) -
+        severityRank(securityAlertSeverity(left.security_advisory?.severity)),
+    )
+    for (const alert of prioritizedDependabotAlerts.slice(0, MAX_DEPENDABOT_ALERTS)) {
       const packageName = alert.dependency.package?.name ?? 'A dependency'
       const advisory = alert.security_advisory
-      const severity =
-        advisory?.severity === 'critical'
-          ? 'critical'
-          : advisory?.severity === 'high'
-            ? 'high'
-            : 'medium'
+      const severity = securityAlertSeverity(advisory?.severity)
       findings.push({
         id: `${id}-dependabot-${alert.number}`,
         repositoryId: id,
@@ -1102,6 +1182,22 @@ export async function scanRepository(
         ],
       })
     }
+    if (dependabotAlerts.length > MAX_DEPENDABOT_ALERTS || dependabotHasMorePages) {
+      findings.push(
+        boundedListCoverageFinding(repo, observedAt, {
+          suffix: 'dependabot-alerts-limited',
+          category: 'security',
+          title: 'Dependabot alert coverage is limited',
+          listName: 'open Dependabot alert',
+          returnedCount: dependabotAlerts.length,
+          displayLimit: MAX_DEPENDABOT_ALERTS,
+          hasMorePages: dependabotHasMorePages,
+          sourceUrl: `${htmlUrl}/security/dependabot`,
+          recommendedAction:
+            'Open the complete Dependabot alert list in GitHub and review results beyond the queue limit.',
+        }),
+      )
+    }
   } else if (alertsResult.failed) {
     findings.push(
       unavailableFinding(
@@ -1118,23 +1214,22 @@ export async function scanRepository(
   }
 
   if (codeScanningResult.value) {
-    const codeScanningAlerts = codeScanningResult.value.data
-      .filter(
-        (alert) =>
-          alert.rule.security_severity_level != null || alert.rule.tags?.includes('security'),
-      )
-      .slice(0, 10)
+    const securityCodeScanningAlerts = codeScanningResult.value.data.filter(
+      (alert) =>
+        alert.rule.security_severity_level != null || alert.rule.tags?.includes('security'),
+    )
+    const codeScanningHasMorePages = hasNextPage(codeScanningResult.value)
+    const prioritizedCodeScanningAlerts = [...securityCodeScanningAlerts].sort(
+      (left, right) =>
+        severityRank(securityAlertSeverity(right.rule.security_severity_level)) -
+        severityRank(securityAlertSeverity(left.rule.security_severity_level)),
+    )
 
-    for (const alert of codeScanningAlerts) {
+    for (const alert of prioritizedCodeScanningAlerts.slice(0, MAX_CODE_SCANNING_ALERTS)) {
       const instance = alert.most_recent_instance
       const location = instance?.location
       const severityLevel = alert.rule.security_severity_level
-      const severity: Finding['severity'] =
-        severityLevel === 'critical' || severityLevel === 'high'
-          ? severityLevel
-          : severityLevel === 'low'
-            ? 'low'
-            : 'medium'
+      const severity = securityAlertSeverity(severityLevel)
       const ruleName = alert.rule.name || alert.rule.id || 'Security finding'
       const locationDetail = location
         ? `${location.path}${location.start_line ? `:${location.start_line}` : ''}`
@@ -1165,6 +1260,22 @@ export async function scanRepository(
         ],
       })
     }
+    if (securityCodeScanningAlerts.length > MAX_CODE_SCANNING_ALERTS || codeScanningHasMorePages) {
+      findings.push(
+        boundedListCoverageFinding(repo, observedAt, {
+          suffix: 'code-scanning-limited',
+          category: 'security',
+          title: 'Code-scanning alert coverage is limited',
+          listName: 'open code-scanning security alert',
+          returnedCount: securityCodeScanningAlerts.length,
+          displayLimit: MAX_CODE_SCANNING_ALERTS,
+          hasMorePages: codeScanningHasMorePages,
+          sourceUrl: `${htmlUrl}/security/code-scanning`,
+          recommendedAction:
+            'Open the complete code-scanning alert list in GitHub and review results beyond the queue limit.',
+        }),
+      )
+    }
   } else if (codeScanningResult.failed) {
     const codeScanningFinding = unavailableFinding(
       repo,
@@ -1192,6 +1303,7 @@ export async function scanRepository(
   if (secretScanningResult.value) {
     const secretResponse = secretScanningResult.value
     const returnedAlertCount = secretResponse.data.length
+    const secretScanningHasMorePages = hasNextPage(secretResponse)
     const secretAlerts = secretResponse.data.map((alert) => ({
       number: alert.number,
       secretType: alert.secret_type_display_name || alert.secret_type || 'Secret',
@@ -1203,12 +1315,16 @@ export async function scanRepository(
     secretResponse.data.length = 0
     secretScanningResult.value = undefined
 
-    for (const alert of secretAlerts.slice(0, MAX_SECRET_SCANNING_ALERTS)) {
+    const prioritizedSecretAlerts = [...secretAlerts].sort(
+      (left, right) =>
+        severityRank(secretAlertSeverity(right.validity)) -
+        severityRank(secretAlertSeverity(left.validity)),
+    )
+    for (const alert of prioritizedSecretAlerts.slice(0, MAX_SECRET_SCANNING_ALERTS)) {
       const locationDetail = alert.location
         ? `${alert.location.path}${alert.location.startLine ? `:${alert.location.startLine}` : ''}`
         : 'Location unavailable'
-      const severity: Finding['severity'] =
-        alert.validity === 'active' ? 'critical' : alert.validity === 'inactive' ? 'medium' : 'high'
+      const severity = secretAlertSeverity(alert.validity)
 
       findings.push({
         id: `${id}-secret-scanning-${alert.number}`,
@@ -1237,31 +1353,21 @@ export async function scanRepository(
       })
     }
 
-    if (returnedAlertCount > MAX_SECRET_SCANNING_ALERTS) {
-      findings.push({
-        id: `${id}-secret-scanning-limited`,
-        repositoryId: id,
-        repositoryName: `${owner}/${name}`,
-        category: 'security',
-        severity: 'info',
-        title: 'Secret-scanning results are limited',
-        summary: `Only the newest ${MAX_SECRET_SCANNING_ALERTS} open alerts are shown; additional alerts need review.`,
-        observedAt,
-        sourceUrl: `${htmlUrl}/security/secret-scanning`,
-        rationale:
-          'The queue limits secret-scanning findings so a large alert set stays reviewable.',
-        recommendedAction:
-          'Open the complete secret-scanning alert list in GitHub and review the remaining alerts.',
-        confidence: 'high',
-        coverageIssue: 'limited',
-        evidence: [
-          {
-            label: 'Secret scanning coverage',
-            detail: `${returnedAlertCount} open alerts were returned; the queue shows the newest ${MAX_SECRET_SCANNING_ALERTS}.`,
-            sourceUrl: `${htmlUrl}/security/secret-scanning`,
-          },
-        ],
-      })
+    if (returnedAlertCount > MAX_SECRET_SCANNING_ALERTS || secretScanningHasMorePages) {
+      findings.push(
+        boundedListCoverageFinding(repo, observedAt, {
+          suffix: 'secret-scanning-limited',
+          category: 'security',
+          title: 'Secret-scanning results are limited',
+          listName: 'open secret-scanning alert',
+          returnedCount: returnedAlertCount,
+          displayLimit: MAX_SECRET_SCANNING_ALERTS,
+          hasMorePages: secretScanningHasMorePages,
+          sourceUrl: `${htmlUrl}/security/secret-scanning`,
+          recommendedAction:
+            'Open the complete secret-scanning alert list in GitHub and review results beyond the queue limit.',
+        }),
+      )
     }
   } else if (secretScanningResult.failed) {
     const secretScanningUnavailable = unavailableFinding(
@@ -1292,10 +1398,24 @@ export async function scanRepository(
   }
 
   if (dependencyPrsResult.value) {
-    const updatePullRequests = dependencyPrsResult.value.data
-      .filter((pullRequest) => /^(dependabot|renovate)\//i.test(pullRequest.head.ref))
-      .slice(0, 10)
-    for (const pullRequest of updatePullRequests) {
+    const updatePullRequests = dependencyPrsResult.value.data.filter((pullRequest) =>
+      /^(dependabot|renovate)\//i.test(pullRequest.head.ref),
+    )
+    const dependencyPrsHaveMorePages = hasNextPage(dependencyPrsResult.value)
+    const stalePullRequestCutoff = now.getTime() - 14 * 24 * 60 * 60 * 1000
+    const prioritizedUpdatePullRequests = [...updatePullRequests].sort((left, right) => {
+      const leftUpdatedAt = Date.parse(left.updated_at)
+      const rightUpdatedAt = Date.parse(right.updated_at)
+      const leftIsStale = leftUpdatedAt < stalePullRequestCutoff
+      const rightIsStale = rightUpdatedAt < stalePullRequestCutoff
+      return (
+        Number(rightIsStale) - Number(leftIsStale) ||
+        (Number.isFinite(leftUpdatedAt) && Number.isFinite(rightUpdatedAt)
+          ? leftUpdatedAt - rightUpdatedAt
+          : 0)
+      )
+    })
+    for (const pullRequest of prioritizedUpdatePullRequests.slice(0, MAX_DEPENDENCY_UPDATE_PRS)) {
       findings.push({
         id: `${id}-dependency-pr-${pullRequest.number}`,
         repositoryId: id,
@@ -1321,6 +1441,22 @@ export async function scanRepository(
           },
         ],
       })
+    }
+    if (updatePullRequests.length > MAX_DEPENDENCY_UPDATE_PRS || dependencyPrsHaveMorePages) {
+      findings.push(
+        boundedListCoverageFinding(repo, observedAt, {
+          suffix: 'dependency-prs-limited',
+          category: 'dependencies',
+          title: 'Dependency update pull request coverage is limited',
+          listName: 'open dependency update pull request',
+          returnedCount: updatePullRequests.length,
+          displayLimit: MAX_DEPENDENCY_UPDATE_PRS,
+          hasMorePages: dependencyPrsHaveMorePages,
+          sourceUrl: `${htmlUrl}/pulls`,
+          recommendedAction:
+            'Open the pull request list in GitHub and review Dependabot or Renovate updates beyond the queue limit.',
+        }),
+      )
     }
   } else if (dependencyPrsResult.failed) {
     findings.push(

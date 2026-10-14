@@ -8,6 +8,7 @@ Run the [1.0 acceptance test plan](V1_ACCEPTANCE_TEST_PLAN.md) for the private-r
 
 - [x] Show unsuccessful latest completed runs per workflow and failed default-branch checks; mark full 100-run workflow and 500-check windows incomplete.
 - [x] Show open Dependabot, code-scanning, and secret-scanning security alerts, plus Dependabot/Renovate update pull requests.
+- [x] Mark bounded alert and dependency-update lists incomplete when results are omitted or GitHub reports additional pages; prioritize higher-severity alerts and older update PRs within the visible limits.
 - [x] Identify missing root-level README, CONTRIBUTING, and license files.
 - [x] Surface older unanswered issues with a link to the original conversation.
 - [x] Inspect workflow YAML as data for selected high-impact GitHub Actions risks; never execute it.

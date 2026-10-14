@@ -684,6 +684,130 @@ describe('read-only repository scan', () => {
     ).toBe(false)
   })
 
+  it('prioritizes older dependency update pull requests before applying the display cap', async () => {
+    const client = fakeClient()
+    const pulls = client.rest.pulls as unknown as { list: ReturnType<typeof vi.fn> }
+    pulls.list.mockResolvedValue({
+      data: Array.from({ length: 11 }, (_, index) => {
+        const number = index + 1
+        return {
+          number,
+          title: `Bump package-${number}`,
+          html_url: `https://github.com/owner/sample/pull/${number}`,
+          updated_at: number === 11 ? '2026-09-01T12:00:00.000Z' : '2026-10-13T12:00:00.000Z',
+          head: { ref: `dependabot/npm_and_yarn/package-${number}` },
+        }
+      }),
+    })
+
+    const findings = await scanRepository(
+      client,
+      repository,
+      'maintainer',
+      new Date('2026-10-14T12:00:00.000Z'),
+    )
+    const dependencyFindings = findings.filter((finding) =>
+      /^456-dependency-pr-\d+$/.test(finding.id),
+    )
+
+    expect(dependencyFindings).toHaveLength(10)
+    expect(dependencyFindings.some((finding) => finding.id === '456-dependency-pr-11')).toBe(true)
+    expect(dependencyFindings.some((finding) => finding.id === '456-dependency-pr-10')).toBe(false)
+    expect(findings.find((finding) => finding.id === '456-dependency-prs-limited')).toMatchObject({
+      coverageIssue: 'limited',
+      severity: 'info',
+    })
+  })
+
+  it('marks later dependency update pull request pages as limited', async () => {
+    const client = fakeClient()
+    const pulls = client.rest.pulls as unknown as { list: ReturnType<typeof vi.fn> }
+    pulls.list.mockResolvedValue({
+      data: [
+        {
+          number: 7,
+          title: 'Bump vite from 8.0 to 8.1',
+          html_url: 'https://github.com/owner/sample/pull/7',
+          updated_at: '2026-10-13T12:00:00.000Z',
+          head: { ref: 'dependabot/npm_and_yarn/vite-8.1.0' },
+        },
+      ],
+      headers: { link: '<https://api.github.com/next?page=2>; rel="next"' },
+    })
+
+    const findings = await scanRepository(client, repository, 'maintainer')
+
+    expect(findings.find((finding) => finding.id === '456-dependency-prs-limited')).toMatchObject({
+      coverageIssue: 'limited',
+      summary: expect.stringContaining('more pages'),
+    })
+  })
+
+  it('prioritizes Dependabot alerts and marks display truncation as limited', async () => {
+    const client = fakeClient()
+    const dependabot = client.rest.dependabot as unknown as {
+      listAlertsForRepo: ReturnType<typeof vi.fn>
+    }
+    dependabot.listAlertsForRepo.mockResolvedValue({
+      data: Array.from({ length: 12 }, (_, index) => {
+        const number = index + 1
+        return {
+          number,
+          dependency: {
+            package: { name: `package-${number}` },
+            manifest_path: 'package.json',
+          },
+          security_advisory: {
+            severity: number === 1 ? 'low' : number === 12 ? 'critical' : 'medium',
+            summary: `Advisory ${number}`,
+          },
+          html_url: `https://github.com/owner/sample/security/dependabot/${number}`,
+          updated_at: '2026-10-13T12:00:00.000Z',
+        }
+      }),
+    })
+
+    const findings = await scanRepository(client, repository, 'maintainer')
+    const alertFindings = findings.filter((finding) => /^456-dependabot-\d+$/.test(finding.id))
+    const coverage = findings.find((finding) => finding.id === '456-dependabot-alerts-limited')
+
+    expect(alertFindings).toHaveLength(10)
+    expect(alertFindings.some((finding) => finding.id === '456-dependabot-12')).toBe(true)
+    expect(alertFindings.some((finding) => finding.id === '456-dependabot-1')).toBe(false)
+    expect(coverage).toMatchObject({ coverageIssue: 'limited', severity: 'info' })
+    expect(coverage?.summary).toContain('12 open Dependabot alerts')
+    expect(alertFindings.some((finding) => finding.severity === 'low')).toBe(false)
+  })
+
+  it('marks Dependabot alert pagination as limited even below the display cap', async () => {
+    const client = fakeClient()
+    const dependabot = client.rest.dependabot as unknown as {
+      listAlertsForRepo: ReturnType<typeof vi.fn>
+    }
+    dependabot.listAlertsForRepo.mockResolvedValue({
+      data: [
+        {
+          number: 1,
+          dependency: { package: { name: 'package-one' }, manifest_path: 'package.json' },
+          security_advisory: { severity: 'low', summary: 'Low severity advisory' },
+          html_url: 'https://github.com/owner/sample/security/dependabot/1',
+          updated_at: '2026-10-13T12:00:00.000Z',
+        },
+      ],
+      headers: { link: '<https://api.github.com/next?page=2>; rel="next"' },
+    })
+
+    const findings = await scanRepository(client, repository, 'maintainer')
+
+    expect(findings.find((finding) => finding.id === '456-dependabot-1')?.severity).toBe('low')
+    expect(
+      findings.find((finding) => finding.id === '456-dependabot-alerts-limited'),
+    ).toMatchObject({
+      coverageIssue: 'limited',
+      summary: expect.stringContaining('more pages'),
+    })
+  })
+
   it('audits workflow YAML locally and stores only derived security findings', async () => {
     const client = fakeClient()
     const source = [
@@ -787,6 +911,90 @@ describe('read-only repository scan', () => {
     })
     expect(JSON.stringify(findings)).not.toContain('Private variable marker')
     expect(JSON.stringify(findings)).not.toContain('unused-local-variable')
+  })
+
+  it('marks later code-scanning pages as limited and prioritizes critical alerts', async () => {
+    const client = fakeClient()
+    const codeScanning = client.rest.codeScanning as unknown as {
+      listAlertsForRepo: ReturnType<typeof vi.fn>
+    }
+    codeScanning.listAlertsForRepo.mockResolvedValue({
+      data: [
+        ...Array.from({ length: 10 }, (_, index) => ({
+          number: index + 1,
+          html_url: `https://github.com/owner/sample/security/code-scanning/${index + 1}`,
+          updated_at: '2026-10-13T12:00:00.000Z',
+          rule: {
+            id: `js/low-${index + 1}`,
+            name: `Low rule ${index + 1}`,
+            description: 'A low severity security alert.',
+            tags: ['security'],
+            security_severity_level: 'low',
+          },
+          tool: { name: 'CodeQL' },
+          most_recent_instance: null,
+        })),
+        {
+          number: 11,
+          html_url: 'https://github.com/owner/sample/security/code-scanning/11',
+          updated_at: '2026-10-13T12:00:00.000Z',
+          rule: {
+            id: 'js/critical-rule',
+            name: 'Critical rule',
+            description: 'A critical severity security alert.',
+            tags: ['security'],
+            security_severity_level: 'critical',
+          },
+          tool: { name: 'CodeQL' },
+          most_recent_instance: null,
+        },
+      ],
+      headers: { link: '<https://api.github.com/next?page=2>; rel="next"' },
+    })
+
+    const findings = await scanRepository(client, repository, 'maintainer')
+    const alertFindings = findings.filter((finding) => /^456-code-scanning-\d+$/.test(finding.id))
+
+    expect(alertFindings).toHaveLength(10)
+    expect(alertFindings.some((finding) => finding.id === '456-code-scanning-11')).toBe(true)
+    expect(alertFindings.some((finding) => finding.id === '456-code-scanning-10')).toBe(false)
+    expect(findings.find((finding) => finding.id === '456-code-scanning-limited')).toMatchObject({
+      coverageIssue: 'limited',
+      summary: expect.stringContaining('more pages'),
+    })
+  })
+
+  it('marks code-scanning pagination limited below the display cap', async () => {
+    const client = fakeClient()
+    const codeScanning = client.rest.codeScanning as unknown as {
+      listAlertsForRepo: ReturnType<typeof vi.fn>
+    }
+    codeScanning.listAlertsForRepo.mockResolvedValue({
+      data: [
+        {
+          number: 4,
+          html_url: 'https://github.com/owner/sample/security/code-scanning/4',
+          updated_at: '2026-10-13T12:00:00.000Z',
+          rule: {
+            id: 'js/path-injection',
+            name: 'Path injection',
+            description: 'A path is built from untrusted input.',
+            tags: ['security'],
+            security_severity_level: 'high',
+          },
+          tool: { name: 'CodeQL' },
+          most_recent_instance: null,
+        },
+      ],
+      headers: { link: '<https://api.github.com/next?page=2>; rel="next"' },
+    })
+
+    const findings = await scanRepository(client, repository, 'maintainer')
+
+    expect(findings.find((finding) => finding.id === '456-code-scanning-limited')).toMatchObject({
+      coverageIssue: 'limited',
+      summary: expect.stringContaining('more pages'),
+    })
   })
 
   it('marks code scanning as unavailable without treating an unconfigured repo as clean', async () => {
@@ -908,7 +1116,7 @@ describe('read-only repository scan', () => {
         state: 'open',
         secret_type: 'generic_api_key',
         secret_type_display_name: 'Generic API key',
-        validity: 'unknown',
+        validity: index === 20 ? 'active' : 'unknown',
         html_url: `https://github.com/owner/sample/security/secret-scanning/${index + 1}`,
         created_at: '2026-10-11T09:00:00.000Z',
         first_location_detected: null,
@@ -917,9 +1125,12 @@ describe('read-only repository scan', () => {
 
     const findings = await scanRepository(client, repository, 'maintainer')
 
-    expect(findings.filter((finding) => finding.id.startsWith('456-secret-scanning-')).length).toBe(
-      21,
+    const secretFindings = findings.filter((finding) =>
+      /^456-secret-scanning-\d+$/.test(finding.id),
     )
+    expect(secretFindings).toHaveLength(20)
+    expect(secretFindings.some((finding) => finding.id === '456-secret-scanning-21')).toBe(true)
+    expect(secretFindings.some((finding) => finding.id === '456-secret-scanning-20')).toBe(false)
     expect(findings).toContainEqual(
       expect.objectContaining({
         id: '456-secret-scanning-limited',
@@ -927,6 +1138,39 @@ describe('read-only repository scan', () => {
         title: 'Secret-scanning results are limited',
       }),
     )
+  })
+
+  it('marks later secret-scanning pages limited and clears the raw response', async () => {
+    const client = fakeClient()
+    const secretScanning = client.rest.secretScanning as unknown as {
+      listAlertsForRepo: ReturnType<typeof vi.fn>
+    }
+    const response = {
+      data: [
+        {
+          number: 31,
+          state: 'open',
+          secret_type: 'generic_api_key',
+          secret_type_display_name: 'Generic API key',
+          secret: 'SENTINEL_SECRET_VALUE_DO_NOT_RETAIN',
+          validity: 'active',
+          html_url: 'https://github.com/owner/sample/security/secret-scanning/31',
+          created_at: '2026-10-11T09:00:00.000Z',
+          first_location_detected: null,
+        },
+      ],
+      headers: { link: '<https://api.github.com/next?page=2>; rel="next"' },
+    }
+    secretScanning.listAlertsForRepo.mockResolvedValue(response)
+
+    const findings = await scanRepository(client, repository, 'maintainer')
+
+    expect(findings.find((finding) => finding.id === '456-secret-scanning-limited')).toMatchObject({
+      coverageIssue: 'limited',
+      summary: expect.stringContaining('more pages'),
+    })
+    expect(response.data).toEqual([])
+    expect(JSON.stringify(findings)).not.toContain('SENTINEL_SECRET_VALUE_DO_NOT_RETAIN')
   })
 
   it('marks rate-limited data separately without retaining response headers', async () => {
