@@ -15,11 +15,14 @@ const workflowFailure = demoFindingById('demo-workflow-failure')
 const issueFollowUp = demoFindingById('demo-issue-thread')
 const documentationGap = demoFindingById('demo-docs-gap')
 const qualityCheck = demoFindingById('demo-quality-check')
+// Keep relative-age labels stable in Chromatic even as the real clock moves.
+const storyNow = Date.parse('2026-10-14T00:00:00.000Z')
 
 const meta = {
   title: 'Queue/Finding row',
   component: FindingRow,
-  args: { finding: secretScanningAlert, selected: false, onSelect: () => {} },
+  args: { finding: secretScanningAlert, selected: false, onSelect: () => {}, now: storyNow },
+  argTypes: { now: { control: false } },
   parameters: { layout: 'padded' },
 } satisfies Meta<typeof FindingRow>
 

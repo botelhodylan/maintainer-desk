@@ -18,8 +18,9 @@ const categoryIcons: Record<FindingCategory, typeof ShieldAlert> = {
   quality: CircleCheckBig,
 }
 
-function timeAgo(value: string): string {
-  const minutes = Math.max(0, Math.floor((Date.now() - Date.parse(value)) / 60_000))
+function timeAgo(value: string, now?: number): string {
+  const currentTime = now ?? Date.now()
+  const minutes = Math.max(0, Math.floor((currentTime - Date.parse(value)) / 60_000))
   if (minutes < 60) return `${minutes}m ago`
   if (minutes < 24 * 60) return `${Math.floor(minutes / 60)}h ago`
   return `${Math.floor(minutes / (24 * 60))}d ago`
@@ -29,9 +30,10 @@ export interface FindingRowProps {
   finding: Finding
   selected: boolean
   onSelect: (findingId: string) => void
+  now?: number
 }
 
-export default function FindingRow({ finding, selected, onSelect }: FindingRowProps) {
+export default function FindingRow({ finding, selected, onSelect, now }: FindingRowProps) {
   const Icon = categoryIcons[finding.category]
   const coverageLabel =
     finding.coverageIssue === 'rate-limited'
@@ -63,7 +65,7 @@ export default function FindingRow({ finding, selected, onSelect }: FindingRowPr
           <span className="meta-dot" aria-hidden="true">
             ·
           </span>
-          <span>{timeAgo(finding.lastActivityAt ?? finding.observedAt)}</span>
+          <span>{timeAgo(finding.lastActivityAt ?? finding.observedAt, now)}</span>
           <span className={`severity-word severity-word-${finding.severity}`}>
             <AlertTriangle size={11} aria-hidden="true" />
             {finding.severity}
