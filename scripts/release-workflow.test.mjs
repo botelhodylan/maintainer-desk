@@ -25,6 +25,17 @@ describe('tagged release workflow', () => {
     expect(workflow.jobs.publish.permissions.contents).toBe('write')
   })
 
+  it('validates public GitHub App build settings before packaging a 1.0 release', () => {
+    const validateStep = workflow.jobs.validate.steps.find(
+      ({ name }) => name === 'Validate the version, annotated tag, and main ancestry',
+    )
+
+    expect(validateStep.env).toMatchObject({
+      MAINTAINER_DESK_GITHUB_APP_CLIENT_ID: '${{ vars.MAINTAINER_DESK_GITHUB_APP_CLIENT_ID }}',
+      MAINTAINER_DESK_GITHUB_APP_SLUG: '${{ vars.MAINTAINER_DESK_GITHUB_APP_SLUG }}',
+    })
+  })
+
   it('creates a draft and marks prerelease tags before a human publishes them', () => {
     const createRelease = workflow.jobs.publish.steps.find(
       ({ name }) => name === 'Create draft release for maintainer review',

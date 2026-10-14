@@ -24,6 +24,16 @@ describe('release tag validation command', () => {
     )
   })
 
+  it('rejects an RC tag when the GitHub App is not configured for the release build', () => {
+    prepareFixture({ version: '1.0.0-rc.1', tagName: 'v1.0.0-rc.1' })
+
+    const result = runValidator('v1.0.0-rc.1', { clientId: '', slug: '' })
+
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('requires a non-empty MAINTAINER_DESK_GITHUB_APP_CLIENT_ID')
+    expect(result.stderr).toContain('requires MAINTAINER_DESK_GITHUB_APP_SLUG')
+  })
+
   it('blocks a stable tag with pending gates and accepts recorded sign-off', () => {
     prepareFixture({
       version: '1.0.0',
@@ -112,14 +122,19 @@ describe('release tag validation command', () => {
     execFileSync('git', args, { cwd: fixtureRoot, stdio: 'pipe' })
   }
 
-  function runValidator(tagName) {
+  function runValidator(tagName, { clientId = 'Iv1.test', slug = 'maintainer-desk' } = {}) {
     return spawnSync(
       process.execPath,
       [path.join(fixtureRoot, 'scripts/validate-release-tag.mjs')],
       {
         cwd: fixtureRoot,
         encoding: 'utf8',
-        env: { ...process.env, GITHUB_REF_NAME: tagName },
+        env: {
+          ...process.env,
+          GITHUB_REF_NAME: tagName,
+          MAINTAINER_DESK_GITHUB_APP_CLIENT_ID: clientId,
+          MAINTAINER_DESK_GITHUB_APP_SLUG: slug,
+        },
       },
     )
   }

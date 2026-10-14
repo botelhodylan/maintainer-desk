@@ -39,7 +39,9 @@ $env:MAINTAINER_DESK_GITHUB_APP_SLUG = 'maintainer-desk'
 pnpm dev
 ```
 
-For GitHub Actions packaging and release builds, define repository **Actions variables** (not secrets) named `MAINTAINER_DESK_GITHUB_APP_CLIENT_ID` and `MAINTAINER_DESK_GITHUB_APP_SLUG`. The workflows pass these values only to the packaging steps. If either value is missing, the App path stays disabled and the fine-grained-token path remains available.
+For GitHub Actions packaging and release builds, define repository **Actions variables** (not secrets) named `MAINTAINER_DESK_GITHUB_APP_CLIENT_ID` and `MAINTAINER_DESK_GITHUB_APP_SLUG`. The workflows pass these values to release validation and packaging. For ordinary PR CI, missing values leave the App path disabled and the fine-grained-token path remains available.
+
+For `1.0.0` release candidates and the stable release, both the local release preflight and the pushed-tag validator require a non-empty Client ID and a slug containing 1-100 letters, digits, or hyphens. Configure the same two variables in your local shell before running `pnpm release:preflight`; GitHub Actions reads the repository variables before it packages any tagged release. This prevents a 1.0 installer from being created with device authorization silently disabled.
 
 The desktop app needs no GitHub App client secret. Do not add one to Actions secrets or distribute it with an installer.
 

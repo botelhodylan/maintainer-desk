@@ -11,10 +11,34 @@ describe('release preflight validation', () => {
     localTagExists: false,
     remoteTagExists: false,
     remoteTagCheckAvailable: true,
+    githubAppClientId: 'Iv1.example',
+    githubAppSlug: 'maintainer-desk',
   }
 
   it('allows a clean, current prerelease candidate before the tag is created', () => {
     expect(getReleasePreflightErrors(passingPreflight)).toEqual([])
+  })
+
+  it('blocks 1.0.0 RC preflight when GitHub App build settings are missing or malformed', () => {
+    const missing = getReleasePreflightErrors({
+      ...passingPreflight,
+      githubAppClientId: '',
+      githubAppSlug: '',
+    })
+    const malformedSlug = getReleasePreflightErrors({
+      ...passingPreflight,
+      githubAppSlug: 'maintainer/desk',
+    })
+
+    expect(missing).toContain(
+      'A 1.0.0 RC or stable release requires a non-empty MAINTAINER_DESK_GITHUB_APP_CLIENT_ID.',
+    )
+    expect(missing).toContain(
+      'A 1.0.0 RC or stable release requires MAINTAINER_DESK_GITHUB_APP_SLUG with 1-100 letters, digits, or hyphens.',
+    )
+    expect(malformedSlug).toContain(
+      'A 1.0.0 RC or stable release requires MAINTAINER_DESK_GITHUB_APP_SLUG with 1-100 letters, digits, or hyphens.',
+    )
   })
 
   it('rejects a release cut from a branch, dirty tree, or stale main checkout', () => {
