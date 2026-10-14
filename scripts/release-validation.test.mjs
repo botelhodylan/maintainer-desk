@@ -128,6 +128,25 @@ describe('release tag validation', () => {
     ).toEqual([])
   })
 
+  it('rejects noncanonical Passed wording in the stable sign-off result', () => {
+    const acceptanceTestPlan = createSignoffPlan().replace(
+      /^\| CHROMATIC \|.*$/m,
+      '| CHROMATIC | Chromatic run and visual review | Passed | [evidence](./acceptance-evidence/chromatic.md) |',
+    )
+
+    expect(
+      getReleaseValidationErrors({
+        tagName: 'v1.0.0',
+        packageVersion: '1.0.0',
+        tagObjectType: 'tag',
+        reachableFromMain: true,
+        releaseChecklist: '- [x] All gates passed.\n',
+        acceptanceTestPlan,
+        evidencePathExists: () => true,
+      }),
+    ).toContain('Stable 1.0 sign-off gate CHROMATIC must have Result "Pass".')
+  })
+
   it('does not require stable launch sign-off for prerelease candidates', () => {
     expect(
       getReleaseValidationErrors({
