@@ -7,7 +7,7 @@ This guide covers common connection, scan, storage, and pull request issues. Mai
 If Maintainer Desk cannot connect or does not list a repository:
 
 1. Check that the fine-grained personal access token is active and has access to the repositories you selected.
-2. Confirm the read permissions in the [setup instructions](../README.md#connect-github). GitHub includes Metadata automatically. Fine-grained PATs cannot access the Checks API, so check-run coverage is unavailable with this connection; Actions workflow runs still use Actions: read. Do not widen the token to compensate. GitHub App authentication is required for check-run findings.
+2. Confirm the read permissions in the [setup instructions](../README.md#connect-github). GitHub includes Metadata automatically. GitHub's Checks API reference documents fine-grained token support with Checks: read, but its fine-grained PAT permission reference currently does not list Checks. If the PAT setup form did not offer Checks: read, individual check-run coverage is unavailable for this connection; Actions workflow runs still use Actions: read. Do not widen the token to compensate. GitHub App authentication can provide the missing read permission.
 3. If the token was revoked or expired, create a new one and connect again.
 
 The token stays in memory unless you select **Remember me**. A read-only token cannot create a pull request.
@@ -20,7 +20,7 @@ Open the scan status banner and select **Review checks** to see which evidence i
 - **Rate limited:** Wait for GitHub's cooldown, then scan again.
 - **Limited workflow evidence:** Maintainer Desk analyzes at most 20 workflow files per repository and skips files over 256 KB. It reports missing evidence instead of declaring those checks clear.
 
-For a genuinely missing fine-grained PAT permission, update the token's repository permissions and reconnect. Check-run coverage is a known limitation of fine-grained PAT authentication: GitHub's fine-grained PAT endpoint list does not include the Checks API. GitHub App authentication can request Checks: read. Secret-scanning alert reads also require repository or organization administrator access. Public repositories and repositories without secret scanning may not return secret-alert data; Maintainer Desk marks this coverage unavailable instead of healthy. The scanner reads workflow files as data and never executes them.
+For a genuinely missing fine-grained PAT permission, update the token's repository permissions and reconnect. If GitHub does not offer Checks: read for that PAT, check-run coverage remains unavailable; the API documentation and PAT permission list are currently inconsistent on this capability. GitHub App authentication can request Checks: read. Secret-scanning alert reads also require repository or organization administrator access. Public repositories and repositories without secret scanning may not return secret-alert data; Maintainer Desk marks this coverage unavailable instead of healthy. The scanner reads workflow files as data and never executes them.
 
 ## Offline snapshots and secure storage
 
