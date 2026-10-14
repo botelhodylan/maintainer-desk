@@ -5,8 +5,19 @@ import { describe, expect, it } from 'vitest'
 
 const workflowPath = path.resolve(process.cwd(), '.github/workflows/release.yml')
 const workflow = parse(readFileSync(workflowPath, 'utf8'))
+const packageJson = JSON.parse(readFileSync(path.resolve(process.cwd(), 'package.json'), 'utf8'))
+const releaseProcess = readFileSync(path.resolve(process.cwd(), 'docs/RELEASE_PROCESS.md'), 'utf8')
 
 describe('tagged release workflow', () => {
+  it('documents and exposes a preflight before creating an immutable version tag', () => {
+    expect(packageJson.scripts['release:preflight']).toBe('node scripts/preflight-release.mjs')
+    expect(releaseProcess.indexOf('pnpm release:preflight')).toBeGreaterThanOrEqual(0)
+    expect(releaseProcess.indexOf('pnpm release:preflight')).toBeLessThan(
+      releaseProcess.indexOf('git tag -a v1.0.0'),
+    )
+    expect(releaseProcess).toContain('do not push a tag if preflight fails')
+  })
+
   it('validates and packages the version tag before creating a release', () => {
     expect(workflow.on.push.tags).toEqual(['v*'])
     expect(workflow.jobs.package.needs).toBe('validate')
