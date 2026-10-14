@@ -45,7 +45,20 @@ function isWithin(parent, candidate) {
   )
 }
 
+function withTimeout(promise, timeoutMs, operation) {
+  let timer
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error(`${operation} timed out after ${timeoutMs / 1000} seconds.`)),
+      timeoutMs,
+    )
+  })
+
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer))
+}
+
 async function launchAndVerify(executablePath, environment, profileDirectory) {
+  console.log(`Launching ${productName} in an isolated profile.`)
   const app = await electron.launch({
     executablePath,
     args: [`--user-data-dir=${profileDirectory}`, '--no-sandbox'],
@@ -54,7 +67,9 @@ async function launchAndVerify(executablePath, environment, profileDirectory) {
   })
 
   try {
-    const page = await app.firstWindow()
+    console.log('Waiting for the packaged app window.')
+    const page = await withTimeout(app.firstWindow(), 45_000, 'Waiting for the packaged app window')
+    console.log('Verifying the first-run screen and disconnected state.')
     await expect(page.getByText('Sample workspace')).toBeVisible({ timeout: 30_000 })
     assert.equal(await page.title(), productName)
 
@@ -129,12 +144,14 @@ try {
   if (process.platform === 'darwin') {
     mountPoint = join(testRoot, 'mounted-dmg')
     mkdirSync(mountPoint)
+    console.log('Mounting the macOS disk image read-only.')
     run('hdiutil', ['attach', '-readonly', '-nobrowse', '-mountpoint', mountPoint, packageFiles[0]])
     mountedDmg = true
 
     const sourceBundle = join(mountPoint, `${productName}.app`)
     const installedBundle = join(installDirectory, `${productName}.app`)
     assert.ok(existsSync(sourceBundle), `Disk image does not contain ${productName}.app.`)
+    console.log('Copying the app bundle from the disk image.')
     run('ditto', [sourceBundle, installedBundle], 180_000)
 
     const infoPlist = join(installedBundle, 'Contents', 'Info.plist')
@@ -148,6 +165,7 @@ try {
     assert.ok(existsSync(installedExecutable), 'Copied app bundle is missing its executable.')
   } else {
     const installedImage = join(installDirectory, packageFiles[0].split(/[\\/]/).at(-1))
+    console.log('Copying the AppImage into a temporary install directory.')
     copyFileSync(packageFiles[0], installedImage)
     chmodSync(installedImage, statSync(installedImage).mode | 0o111)
     installedExecutable = installedImage
@@ -164,6 +182,7 @@ try {
     'Fresh installation unexpectedly persisted a GitHub token.',
   )
 
+  console.log('Removing the temporary installed app copy and checking profile retention.')
   rmSync(installDirectory, { recursive: true, force: true })
   assert.equal(existsSync(installDirectory), false, 'Could not remove the installed app copy.')
   assert.ok(existsSync(userDataPath), 'Removing the app unexpectedly removed its user data.')
@@ -173,6 +192,7 @@ try {
   )
 } finally {
   if (mountedDmg && mountPoint) {
+    console.log('Detaching the macOS disk image.')
     run('hdiutil', ['detach', mountPoint, '-quiet'])
   }
 
