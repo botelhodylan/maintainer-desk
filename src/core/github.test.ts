@@ -172,6 +172,130 @@ describe('read-only repository scan', () => {
     ).toBe(false)
   })
 
+  it('paginates check runs and keeps later pages on the resolved commit', async () => {
+    const client = fakeClient()
+    const checks = client.rest.checks as unknown as { listForRef: ReturnType<typeof vi.fn> }
+    const passingRuns = Array.from({ length: 100 }, (_, index) => ({
+      name: `Passing check ${index + 1}`,
+      conclusion: 'success',
+      head_sha: 'resolved-head-sha',
+      html_url: `https://github.com/owner/sample/runs/${index + 1}`,
+    }))
+    checks.listForRef.mockImplementation(async ({ page }: { page: number }) =>
+      page === 1
+        ? { data: { total_count: 101, check_runs: passingRuns } }
+        : {
+            data: {
+              total_count: 101,
+              check_runs: [
+                {
+                  name: 'Second-page failure',
+                  conclusion: 'failure',
+                  head_sha: 'resolved-head-sha',
+                  html_url: 'https://github.com/owner/sample/runs/101',
+                },
+              ],
+            },
+          },
+    )
+
+    const findings = await scanRepository(client, repository, 'maintainer')
+    const checkFinding = findings.find((finding) => finding.id === '456-checks-main')
+
+    expect(checkFinding).toEqual(
+      expect.objectContaining({
+        title: '1 check failed on main',
+        evidence: [
+          expect.objectContaining({
+            label: 'Second-page failure',
+            sourceUrl: 'https://github.com/owner/sample/runs/101',
+          }),
+        ],
+      }),
+    )
+    expect(checks.listForRef).toHaveBeenNthCalledWith(1, {
+      owner: 'owner',
+      repo: 'sample',
+      ref: 'main',
+      per_page: 100,
+      page: 1,
+    })
+    expect(checks.listForRef).toHaveBeenNthCalledWith(2, {
+      owner: 'owner',
+      repo: 'sample',
+      ref: 'resolved-head-sha',
+      per_page: 100,
+      page: 2,
+    })
+  })
+
+  it('marks check-run coverage limited when more than the bounded scan window exists', async () => {
+    const client = fakeClient()
+    const checks = client.rest.checks as unknown as { listForRef: ReturnType<typeof vi.fn> }
+    checks.listForRef.mockImplementation(async () => ({
+      data: {
+        total_count: 501,
+        check_runs: Array.from({ length: 100 }, (_, index) => ({
+          name: `Passing check ${index + 1}`,
+          conclusion: 'success',
+          head_sha: 'resolved-head-sha',
+        })),
+      },
+    }))
+
+    const findings = await scanRepository(client, repository, 'maintainer')
+    const limitedFinding = findings.find((finding) => finding.id === '456-checks-limited')
+
+    expect(checks.listForRef).toHaveBeenCalledTimes(5)
+    expect(limitedFinding).toEqual(
+      expect.objectContaining({
+        category: 'quality',
+        coverageIssue: 'limited',
+        title: 'Check-run coverage is limited',
+      }),
+    )
+  })
+
+  it('keeps check failures found before a later page becomes unavailable', async () => {
+    const client = fakeClient()
+    const checks = client.rest.checks as unknown as { listForRef: ReturnType<typeof vi.fn> }
+    checks.listForRef
+      .mockResolvedValueOnce({
+        data: {
+          total_count: 101,
+          check_runs: [
+            {
+              name: 'First-page failure',
+              conclusion: 'failure',
+              head_sha: 'resolved-head-sha',
+              html_url: 'https://github.com/owner/sample/runs/1',
+            },
+            ...Array.from({ length: 99 }, (_, index) => ({
+              name: `Passing check ${index + 1}`,
+              conclusion: 'success',
+              head_sha: 'resolved-head-sha',
+            })),
+          ],
+        },
+      })
+      .mockRejectedValueOnce({ status: 403 })
+
+    const findings = await scanRepository(client, repository, 'maintainer')
+
+    expect(findings).toContainEqual(
+      expect.objectContaining({
+        id: '456-checks-main',
+        evidence: [expect.objectContaining({ label: 'First-page failure' })],
+      }),
+    )
+    expect(findings).toContainEqual(
+      expect.objectContaining({
+        id: '456-quality-unavailable',
+        coverageIssue: 'unavailable',
+      }),
+    )
+  })
+
   it('reports the latest unsuccessful completed run for each workflow independently', async () => {
     const client = fakeClient()
     const actions = client.rest.actions as unknown as {
