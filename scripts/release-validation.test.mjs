@@ -1,7 +1,11 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { getReleaseValidationErrors, REQUIRED_STABLE_V1_GATE_IDS } from './release-validation.mjs'
+import {
+  getReleaseValidationErrors,
+  getStableV1SignoffErrors,
+  REQUIRED_STABLE_V1_GATE_IDS,
+} from './release-validation.mjs'
 
 describe('release tag validation', () => {
   it.each([
@@ -169,6 +173,23 @@ describe('release tag validation', () => {
     )
 
     expect(documentedGateIds.sort()).toEqual([...REQUIRED_STABLE_V1_GATE_IDS].sort())
+  })
+
+  it('keeps the documented Chromatic evidence compatible with stable sign-off validation', () => {
+    const acceptanceTestPlan = readFileSync(
+      path.resolve(process.cwd(), 'docs/V1_ACCEPTANCE_TEST_PLAN.md'),
+      'utf8',
+    )
+    const errors = getStableV1SignoffErrors({
+      packageVersion: '1.0.0',
+      releaseChecklist: '- [x] Automated quality checks passed.\n',
+      acceptanceTestPlan,
+      evidencePathExists: () => true,
+    })
+
+    expect(errors).not.toContain(
+      'Stable 1.0 sign-off gate CHROMATIC needs a linked evidence record.',
+    )
   })
 
   function createSignoffPlan(
