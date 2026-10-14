@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
 
-test('desktop shell loads the sandboxed preload bridge and local demo state', async () => {
+test('desktop shell loads the sandboxed preload bridge and runs the opt-in OS secure storage probe', async () => {
   const userDataDir = await mkdtemp(join(tmpdir(), 'maintainer-desk-e2e-'))
   const tempRoot = resolve(tmpdir())
   const resolvedUserDataDir = resolve(userDataDir)
