@@ -24,7 +24,7 @@ For a genuinely missing fine-grained PAT permission, update the token's reposito
 
 ## Offline snapshots and secure storage
 
-Maintainer Desk saves offline repository data and findings in the app's local data directory using Electron's OS secure storage. If secure storage is unavailable, new changes remain in memory for the current session. Any earlier snapshot stays on disk.
+Maintainer Desk saves offline repository data and findings in the app's local data directory using Electron's OS secure storage. Its availability check is bounded; if secure storage is unavailable or cannot be confirmed, new changes remain in memory for the current session. Any earlier snapshot stays on disk, and **Remember me** remains disabled until restart.
 
 - **Secure storage unavailable:** Restore access to the operating system's credential store and restart Maintainer Desk. On Linux, Maintainer Desk refuses Electron's `basic_text` fallback.
 - **An existing snapshot is not encrypted:** Maintainer Desk preserves it and shows a warning. Restore secure storage and restart to migrate it, or choose **Clear local data** in Settings to delete it.

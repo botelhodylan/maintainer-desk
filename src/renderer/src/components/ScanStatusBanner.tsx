@@ -23,7 +23,7 @@ const storageMessages: Partial<
   'session-only': {
     title: 'New snapshot updates are session-only',
     detail:
-      'OS secure storage is unavailable, so Maintainer Desk could not safely save the latest scan. Current changes stay in memory for this session; any older snapshot stays on disk.',
+      'OS secure storage is unavailable or could not be confirmed, so Maintainer Desk could not safely save the latest scan. Current changes stay in memory for this session; any older snapshot stays on disk.',
     tone: 'is-limited',
   },
   'legacy-plaintext': {

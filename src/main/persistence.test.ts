@@ -6,6 +6,7 @@ import { join } from 'node:path'
 const storageMock = vi.hoisted(() => ({
   userDataPath: '',
   secureAvailable: true,
+  availabilityNeverSettles: false,
   backend: 'gnome_libsecret',
   backendCalls: 0,
   reEncrypt: false,
@@ -15,7 +16,10 @@ const storageMock = vi.hoisted(() => ({
 vi.mock('electron', () => ({
   app: { getPath: () => storageMock.userDataPath },
   safeStorage: {
-    isAsyncEncryptionAvailable: async () => storageMock.secureAvailable,
+    isAsyncEncryptionAvailable: () =>
+      storageMock.availabilityNeverSettles
+        ? new Promise<boolean>(() => {})
+        : Promise.resolve(storageMock.secureAvailable),
     getSelectedStorageBackend: () => {
       storageMock.backendCalls++
       return storageMock.backend
@@ -72,6 +76,7 @@ beforeEach(async () => {
   userDataPath = await mkdtemp(join(tmpdir(), 'maintainer-desk-persistence-'))
   storageMock.userDataPath = userDataPath
   storageMock.secureAvailable = true
+  storageMock.availabilityNeverSettles = false
   storageMock.backend = 'gnome_libsecret'
   storageMock.backendCalls = 0
   storageMock.reEncrypt = false
@@ -257,6 +262,16 @@ describe('encrypted local snapshot persistence', () => {
     await clearSnapshot()
 
     await expect(readFile(join(userDataPath, 'snapshot.json'), 'utf8')).rejects.toMatchObject({
+      code: 'ENOENT',
+    })
+  })
+
+  it('falls back to session-only storage when the OS availability probe stalls', async () => {
+    storageMock.availabilityNeverSettles = true
+
+    await expect(getRememberMeAvailability(process.platform, 5)).resolves.toBe(false)
+    await expect(readSnapshot()).resolves.toMatchObject({ storageStatus: 'session-only' })
+    await expect(readFile(join(userDataPath, 'snapshot.json'))).rejects.toMatchObject({
       code: 'ENOENT',
     })
   })
