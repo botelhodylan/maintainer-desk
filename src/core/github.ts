@@ -21,6 +21,8 @@ const MAX_OPEN_ISSUES = 20
 const MAX_ISSUE_THREADS_TO_READ = 8
 const MAX_SECRET_SCANNING_ALERTS = 20
 const MAX_WORKFLOW_RUNS = 100
+const CHECK_RUNS_PER_PAGE = 100
+const MAX_CHECK_RUN_PAGES = 5
 const MAX_WORKFLOW_FILES = 20
 const MAX_WORKFLOW_FILE_BYTES = 256 * 1024
 const THREE_DAYS = 3 * 24 * 60 * 60 * 1000
@@ -246,6 +248,68 @@ async function safely<T>(request: () => Promise<T>): Promise<{
   }
 }
 
+type CheckRun = Awaited<
+  ReturnType<GitHubClient['rest']['checks']['listForRef']>
+>['data']['check_runs'][number]
+
+interface CheckRunReadResult {
+  checkRuns: CheckRun[]
+  limited: boolean
+  failure?: { forbidden: boolean; rateLimited: boolean }
+}
+
+async function readCheckRuns(
+  client: GitHubClient,
+  owner: string,
+  repo: string,
+  ref: string,
+): Promise<CheckRunReadResult> {
+  const checkRuns: CheckRun[] = []
+  let pageRef = ref
+  let totalCount: number | undefined
+  let lastPageSize = 0
+
+  for (let page = 1; page <= MAX_CHECK_RUN_PAGES; page += 1) {
+    const result = await safely(() =>
+      client.rest.checks.listForRef({
+        owner,
+        repo,
+        ref: pageRef,
+        per_page: CHECK_RUNS_PER_PAGE,
+        page,
+      }),
+    )
+    if (!result.value) {
+      return {
+        checkRuns,
+        limited: false,
+        failure: { forbidden: result.forbidden, rateLimited: result.rateLimited },
+      }
+    }
+
+    const data = result.value.data
+    checkRuns.push(...data.check_runs)
+    lastPageSize = data.check_runs.length
+    if (!Number.isSafeInteger(data.total_count) || data.total_count < 0) {
+      return { checkRuns, limited: true }
+    }
+    totalCount = Math.max(totalCount ?? 0, data.total_count)
+
+    if (page === 1 && data.check_runs[0]) pageRef = data.check_runs[0].head_sha
+    if (checkRuns.length >= totalCount || lastPageSize < CHECK_RUNS_PER_PAGE) {
+      return { checkRuns, limited: checkRuns.length < totalCount }
+    }
+  }
+
+  return {
+    checkRuns,
+    limited:
+      totalCount === undefined ||
+      checkRuns.length < totalCount ||
+      lastPageSize === CHECK_RUNS_PER_PAGE,
+  }
+}
+
 function coverageIssueForRequest(result: {
   rateLimited: boolean
 }): NonNullable<Finding['coverageIssue']> {
@@ -411,9 +475,7 @@ export async function scanRepository(
         per_page: MAX_WORKFLOW_RUNS,
       }),
     ),
-    safely(() =>
-      client.rest.checks.listForRef({ owner, repo: name, ref: defaultBranch, per_page: 100 }),
-    ),
+    readCheckRuns(client, owner, name, defaultBranch),
     safely(() =>
       client.rest.dependabot.listAlertsForRepo({
         owner,
@@ -948,21 +1010,16 @@ export async function scanRepository(
     )
   }
 
-  if (
-    checksResult.value &&
-    checksResult.value.data.check_runs.some((check) => check.conclusion === 'failure')
-  ) {
-    const failed = checksResult.value.data.check_runs.filter(
-      (check) => check.conclusion === 'failure',
-    )
+  const failedChecks = checksResult.checkRuns.filter((check) => check.conclusion === 'failure')
+  if (failedChecks.length > 0) {
     findings.push({
       id: `${id}-checks-${defaultBranch}`,
       repositoryId: id,
       repositoryName: `${owner}/${name}`,
       category: 'quality',
       severity: 'medium',
-      title: `${failed.length} check${failed.length === 1 ? '' : 's'} failed on ${defaultBranch}`,
-      summary: failed
+      title: `${failedChecks.length} check${failedChecks.length === 1 ? '' : 's'} failed on ${defaultBranch}`,
+      summary: failedChecks
         .slice(0, 3)
         .map((check) => check.name)
         .join(', '),
@@ -972,23 +1029,40 @@ export async function scanRepository(
       recommendedAction:
         'Review the failed check details and decide whether the default branch needs a fix.',
       confidence: 'high',
-      evidence: failed.slice(0, 5).map((check) => ({
+      evidence: failedChecks.slice(0, 5).map((check) => ({
         label: check.name,
         detail: `Conclusion: ${check.conclusion}`,
         ...(check.html_url ? { sourceUrl: check.html_url } : {}),
       })),
     })
-  } else if (checksResult.failed) {
+  }
+  if (checksResult.limited) {
+    const limited = unavailableFinding(
+      repo,
+      'quality',
+      `Only the first ${MAX_CHECK_RUN_PAGES * CHECK_RUNS_PER_PAGE} check runs were reviewed. Some failed checks may be outside this scan limit.`,
+      'limited',
+    )
+    findings.push({
+      ...limited,
+      id: `${id}-checks-limited`,
+      title: 'Check-run coverage is limited',
+      sourceUrl: `${htmlUrl}/tree/${encodeURIComponent(defaultBranch)}`,
+      recommendedAction:
+        'Open the default branch checks in GitHub and review the remaining results.',
+    })
+  }
+  if (checksResult.failure) {
     findings.push(
       unavailableFinding(
         repo,
         'quality',
         requestFailureMessage(
-          checksResult,
+          checksResult.failure,
           'The token does not have Checks read access for this repository.',
           'Repository checks could not be read from GitHub.',
         ),
-        coverageIssueForRequest(checksResult),
+        coverageIssueForRequest(checksResult.failure),
       ),
     )
   }
