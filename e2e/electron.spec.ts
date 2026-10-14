@@ -116,3 +116,39 @@ test('desktop shell loads the sandboxed preload bridge and runs the opt-in OS se
     await rm(resolvedUserDataDir, { recursive: true, force: true })
   }
 })
+
+test('shows the GitHub App authorization path when public build configuration is present', async () => {
+  const userDataDir = await mkdtemp(join(tmpdir(), 'maintainer-desk-app-config-e2e-'))
+  const tempRoot = resolve(tmpdir())
+  const resolvedUserDataDir = resolve(userDataDir)
+  if (!resolvedUserDataDir.startsWith(`${tempRoot}${sep}`)) {
+    throw new Error('Refusing to use an Electron test directory outside the system temp folder.')
+  }
+
+  const app = await electron.launch({
+    args: [`--user-data-dir=${userDataDir}`, resolve('.')],
+  })
+
+  try {
+    const page = await app.firstWindow()
+    await expect(page.getByText('Sample workspace')).toBeVisible()
+
+    const appState = await page.evaluate(() => window.maintainerDesk.getState())
+    expect(appState.githubAppAuthAvailable).toBe(true)
+    expect(appState.githubAppInstallUrl).toBe(
+      'https://github.com/apps/maintainer-desk-test/installations/new',
+    )
+
+    await page.getByRole('button', { name: 'Connect GitHub', exact: true }).first().click()
+    const dialog = page.getByRole('dialog', { name: 'Connect with read-only access' })
+    await expect(dialog.getByText('Read-only access to installed repositories')).toBeVisible()
+    await expect(dialog.getByRole('button', { name: 'Review repository access' })).toBeVisible()
+    await expect(dialog.getByRole('button', { name: 'Connect with GitHub' })).toBeVisible()
+    await expect(
+      dialog.getByRole('button', { name: 'Use a fine-grained token instead' }),
+    ).toBeVisible()
+  } finally {
+    await app.close()
+    await rm(resolvedUserDataDir, { recursive: true, force: true })
+  }
+})

@@ -24,7 +24,7 @@
     "test:watch": "vitest",
     "storybook": "storybook dev -p 6006",
     "build-storybook": "storybook build",
-    "test:e2e": "playwright test",
+    "test:e2e": "node scripts/build-e2e-app.mjs && playwright test",
     "package:win": "pnpm build:app && electron-builder --win nsis --publish never",
     "package:mac": "pnpm build:app && electron-builder --mac dmg --publish never",
     "package:linux": "pnpm build:app && electron-builder --linux AppImage --publish never"
