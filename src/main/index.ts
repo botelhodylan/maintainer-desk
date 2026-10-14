@@ -227,10 +227,15 @@ function makeWindow(): void {
       : url.startsWith('file://')
     if (!sameRenderer) event.preventDefault()
   })
+  mainWindow.on('close', () => packageSmokeLog('Main window close requested.'))
+  mainWindow.webContents.on('render-process-gone', (_event, details) => {
+    packageSmokeLog(`Renderer process exited (${details.reason}).`)
+  })
 
   if (rendererUrl) void mainWindow.loadURL(rendererUrl)
   else void mainWindow.loadFile(join(__dirname, '../renderer/index.html'))
   mainWindow.on('closed', () => {
+    packageSmokeLog('Main window closed.')
     mainWindow = null
   })
 }
@@ -701,6 +706,7 @@ app.on('window-all-closed', () => {
 })
 
 app.on('before-quit', () => {
+  packageSmokeLog('Application before-quit event received.')
   credentialRevision += 1
   activeRegistryLookup?.abort()
   activeRegistryLookup = null
@@ -708,3 +714,8 @@ app.on('before-quit', () => {
   pendingGitHubAppFlows.clear()
   activeCredential = null
 })
+
+app.on('will-quit', () => packageSmokeLog('Application will-quit event received.'))
+app.on('quit', (_event, exitCode) =>
+  packageSmokeLog(`Application quit event received (${exitCode}).`),
+)
