@@ -15,6 +15,9 @@ jobs:
   validate:
     name: Validate release tag
     runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
     steps:
       - name: Check out the tagged source and main history
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -26,6 +29,8 @@ jobs:
           git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
 
       - name: Validate the version, annotated tag, and main ancestry
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/validate-release-tag.mjs
 
   package:

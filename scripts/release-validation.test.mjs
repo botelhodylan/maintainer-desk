@@ -1,10 +1,12 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   getReleaseValidationErrors,
+  getStableV1ActionRunEvidenceLinks,
   getStableV1SignoffErrors,
   REQUIRED_STABLE_V1_GATE_IDS,
+  verifyStableV1ActionRunEvidence,
 } from './release-validation.mjs'
 
 describe('release tag validation', () => {
@@ -130,6 +132,204 @@ describe('release tag validation', () => {
         acceptanceTestPlan,
       }),
     ).toEqual([])
+  })
+
+  it('requires Actions evidence links to belong to Maintainer Desk', () => {
+    const acceptanceTestPlan = createSignoffPlan((id) =>
+      id === 'CHROMATIC'
+        ? '[evidence](https://github.com/another/project/actions/runs/12345)'
+        : `[evidence](./acceptance-evidence/${id.toLowerCase()}.md)`,
+    )
+
+    expect(
+      getReleaseValidationErrors({
+        tagName: 'v1.0.0',
+        packageVersion: '1.0.0',
+        tagObjectType: 'tag',
+        reachableFromMain: true,
+        releaseChecklist: '- [x] All gates passed.\n',
+        acceptanceTestPlan,
+        evidencePathExists: () => true,
+      }),
+    ).toContain('Stable 1.0 sign-off gate CHROMATIC needs a linked evidence record.')
+  })
+
+  it('verifies each Actions evidence run is successful on the exact main release commit', async () => {
+    const acceptanceTestPlan = createSignoffPlan((id) =>
+      id === 'CHROMATIC'
+        ? '[merged-main run](https://github.com/botelhodylan/maintainer-desk/actions/runs/12345)'
+        : `[evidence](./acceptance-evidence/${id.toLowerCase()}.md)`,
+    )
+    const fetcher = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          status: 'completed',
+          conclusion: 'success',
+          head_branch: 'main',
+          head_sha: 'release-sha',
+        }),
+        { status: 200 },
+      ),
+    )
+
+    await expect(
+      verifyStableV1ActionRunEvidence({
+        packageVersion: '1.0.0',
+        acceptanceTestPlan,
+        releaseCommitSha: 'release-sha',
+        authorizationToken: 'test-token',
+        fetcher,
+      }),
+    ).resolves.toEqual([])
+    expect(fetcher).toHaveBeenCalledWith(
+      'https://api.github.com/repos/botelhodylan/maintainer-desk/actions/runs/12345',
+      expect.objectContaining({
+        headers: expect.objectContaining({ Authorization: 'Bearer test-token' }),
+        redirect: 'error',
+      }),
+    )
+  })
+
+  it('fails closed when an Actions evidence run did not succeed', async () => {
+    const acceptanceTestPlan = createSignoffPlan((id) =>
+      id === 'CHROMATIC'
+        ? '[failed run](https://github.com/botelhodylan/maintainer-desk/actions/runs/12345)'
+        : `[evidence](./acceptance-evidence/${id.toLowerCase()}.md)`,
+    )
+    const fetcher = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          status: 'completed',
+          conclusion: 'failure',
+          head_branch: 'main',
+          head_sha: 'release-sha',
+        }),
+        { status: 200 },
+      ),
+    )
+
+    await expect(
+      verifyStableV1ActionRunEvidence({
+        packageVersion: '1.0.0',
+        acceptanceTestPlan,
+        releaseCommitSha: 'release-sha',
+        fetcher,
+      }),
+    ).resolves.toContain(
+      'Stable 1.0 sign-off evidence for gate CHROMATIC must point to a completed successful Actions run.',
+    )
+  })
+
+  it('fails closed when an Actions evidence run is not for the release commit', async () => {
+    const acceptanceTestPlan = createSignoffPlan((id) =>
+      id === 'CHROMATIC'
+        ? '[older run](https://github.com/botelhodylan/maintainer-desk/actions/runs/12345)'
+        : `[evidence](./acceptance-evidence/${id.toLowerCase()}.md)`,
+    )
+    const fetcher = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          status: 'completed',
+          conclusion: 'success',
+          head_branch: 'main',
+          head_sha: 'older-sha',
+        }),
+        { status: 200 },
+      ),
+    )
+
+    await expect(
+      verifyStableV1ActionRunEvidence({
+        packageVersion: '1.0.0',
+        acceptanceTestPlan,
+        releaseCommitSha: 'release-sha',
+        isReleaseAncestor: vi.fn().mockResolvedValue(false),
+        fetcher,
+      }),
+    ).resolves.toContain(
+      'Stable 1.0 sign-off evidence for gate CHROMATIC must come from a successful main-branch run at the release commit or an ancestor.',
+    )
+  })
+
+  it('accepts successful main-branch evidence from an ancestor release commit', async () => {
+    const acceptanceTestPlan = createSignoffPlan((id) =>
+      id === 'CHROMATIC'
+        ? '[earlier main run](https://github.com/botelhodylan/maintainer-desk/actions/runs/12345)'
+        : `[evidence](./acceptance-evidence/${id.toLowerCase()}.md)`,
+    )
+    const isReleaseAncestor = vi.fn().mockResolvedValue(true)
+    const fetcher = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          status: 'completed',
+          conclusion: 'success',
+          head_branch: 'main',
+          head_sha: 'ancestor-sha',
+        }),
+        { status: 200 },
+      ),
+    )
+
+    await expect(
+      verifyStableV1ActionRunEvidence({
+        packageVersion: '1.0.0',
+        acceptanceTestPlan,
+        releaseCommitSha: 'release-sha',
+        isReleaseAncestor,
+        fetcher,
+      }),
+    ).resolves.toEqual([])
+    expect(isReleaseAncestor).toHaveBeenCalledWith('ancestor-sha', 'release-sha')
+  })
+
+  it('fails closed when GitHub cannot verify an Actions evidence run', async () => {
+    const acceptanceTestPlan = createSignoffPlan((id) =>
+      id === 'CHROMATIC'
+        ? '[unavailable run](https://github.com/botelhodylan/maintainer-desk/actions/runs/12345)'
+        : `[evidence](./acceptance-evidence/${id.toLowerCase()}.md)`,
+    )
+    const fetcher = vi
+      .fn()
+      .mockResolvedValue(
+        new Response(JSON.stringify({ message: 'private response details' }), { status: 404 }),
+      )
+
+    const errors = await verifyStableV1ActionRunEvidence({
+      packageVersion: '1.0.0',
+      acceptanceTestPlan,
+      releaseCommitSha: 'release-sha',
+      fetcher,
+    })
+
+    expect(errors).toContain(
+      'Stable 1.0 sign-off evidence for gate CHROMATIC could not be verified through the GitHub Actions API.',
+    )
+    expect(JSON.stringify(errors)).not.toContain('private response details')
+  })
+
+  it('does not fetch Actions run evidence for prerelease candidates', async () => {
+    const acceptanceTestPlan = createSignoffPlan((id) =>
+      id === 'CHROMATIC'
+        ? '[candidate run](https://github.com/botelhodylan/maintainer-desk/actions/runs/12345)'
+        : `[evidence](./acceptance-evidence/${id.toLowerCase()}.md)`,
+    )
+    const fetcher = vi.fn()
+
+    await expect(
+      verifyStableV1ActionRunEvidence({
+        packageVersion: '1.0.0-rc.1',
+        acceptanceTestPlan,
+        releaseCommitSha: 'release-sha',
+        fetcher,
+      }),
+    ).resolves.toEqual([])
+    expect(
+      getStableV1ActionRunEvidenceLinks({
+        packageVersion: '1.0.0-rc.1',
+        acceptanceTestPlan,
+      }),
+    ).toEqual([])
+    expect(fetcher).not.toHaveBeenCalled()
   })
 
   it('rejects noncanonical Passed wording in the stable sign-off result', () => {

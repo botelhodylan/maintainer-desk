@@ -46,7 +46,7 @@ Run the [1.0 acceptance test plan](V1_ACCEPTANCE_TEST_PLAN.md) for the private-r
 - [x] Protect `v*` version tags from updates and deletion so releases stay tied to their original source commit.
 - [x] Configure tagged releases to create draft releases only for version-matched tags that point to `main`; publish the stable 1.0 draft only after the remaining launch gates are complete.
 - [x] Unit-test release validation for exact package-version matching, annotated tags, and ancestry on `main`.
-- [x] Block stable `1.0.0` tags until every release-checklist item is checked and every required acceptance gate has a passing result with linked evidence; allow prerelease candidates to support beta testing.
+- [x] Block stable `1.0.0` tags until every release-checklist item is checked and every required acceptance gate has a passing result with linked evidence; verify Actions evidence succeeded on the exact release commit, and allow prerelease candidates to support beta testing.
 
 ## Deliberately post-1.0
 

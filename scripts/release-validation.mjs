@@ -1,5 +1,9 @@
 const STRICT_SEMVER_PATTERN =
   /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/
+const GITHUB_REPOSITORY = 'botelhodylan/maintainer-desk'
+const ACTION_RUN_EVIDENCE_PATTERN =
+  /^https:\/\/github\.com\/botelhodylan\/maintainer-desk\/actions\/runs\/(\d+)(?:\/job\/\d+)?$/
+const GITHUB_API_VERSION = '2022-11-28'
 
 export const REQUIRED_STABLE_V1_GATE_IDS = Object.freeze([
   'CHROMATIC',
@@ -220,12 +224,147 @@ export function getStableV1SignoffErrors({
   return errors
 }
 
+export function getStableV1ActionRunEvidenceLinks({ packageVersion, acceptanceTestPlan }) {
+  const stableVersion = typeof packageVersion === 'string' ? packageVersion.split('+', 1)[0] : ''
+  if (stableVersion !== '1.0.0' || typeof acceptanceTestPlan !== 'string') return []
+
+  const signoffHeading = /^##\s+Sign-off\s*$/im.exec(acceptanceTestPlan)
+  if (!signoffHeading) return []
+
+  const signoffContent = acceptanceTestPlan.slice(signoffHeading.index + signoffHeading[0].length)
+  const rows = signoffContent
+    .split(/\r?\n/)
+    .filter((line) => /^\s*\|/.test(line))
+    .map((line) =>
+      line
+        .split('|')
+        .slice(1, -1)
+        .map((cell) => cell.trim()),
+    )
+    .filter((cells) => cells.length > 0 && !cells.every((cell) => /^:?-{3,}:?$/.test(cell)))
+
+  const header = rows.shift()
+  if (
+    !header ||
+    header.length !== 4 ||
+    header[0].toLowerCase() !== 'gate id' ||
+    header[1].toLowerCase() !== 'gate' ||
+    header[2].toLowerCase() !== 'result' ||
+    header[3].toLowerCase() !== 'evidence'
+  ) {
+    return []
+  }
+
+  const linksByRunId = new Map()
+  for (const row of rows) {
+    if (row.length !== 4) continue
+    const [gateId, , , evidence] = row
+    const href = getEvidenceHref(evidence)
+    const match = href && ACTION_RUN_EVIDENCE_PATTERN.exec(href)
+    if (!match) continue
+
+    const runId = match[1]
+    const link = linksByRunId.get(runId) ?? { runId, url: href, gateIds: [] }
+    link.gateIds.push(gateId)
+    linksByRunId.set(runId, link)
+  }
+  return [...linksByRunId.values()]
+}
+
+export async function verifyStableV1ActionRunEvidence({
+  packageVersion,
+  acceptanceTestPlan,
+  releaseCommitSha,
+  isReleaseAncestor = (runSha, releaseSha) => runSha === releaseSha,
+  authorizationToken,
+  fetcher = fetch,
+}) {
+  const evidenceLinks = getStableV1ActionRunEvidenceLinks({ packageVersion, acceptanceTestPlan })
+  const errors = []
+  if (evidenceLinks.length === 0) return errors
+  if (typeof releaseCommitSha !== 'string' || releaseCommitSha.length === 0) {
+    return evidenceLinks.flatMap((evidence) =>
+      evidence.gateIds.map(
+        (gateId) =>
+          `Stable 1.0 sign-off evidence for gate ${gateId} could not be matched to the release commit.`,
+      ),
+    )
+  }
+
+  for (const evidence of evidenceLinks) {
+    let response
+    try {
+      const headers = {
+        Accept: 'application/vnd.github+json',
+        'X-GitHub-Api-Version': GITHUB_API_VERSION,
+      }
+      if (authorizationToken) headers.Authorization = `Bearer ${authorizationToken}`
+      response = await fetcher(
+        `https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/runs/${evidence.runId}`,
+        {
+          headers,
+          redirect: 'error',
+          signal: AbortSignal.timeout(10_000),
+        },
+      )
+    } catch {
+      errors.push(
+        ...evidence.gateIds.map(
+          (gateId) =>
+            `Stable 1.0 sign-off evidence for gate ${gateId} could not be verified through the GitHub Actions API.`,
+        ),
+      )
+      continue
+    }
+
+    if (!response.ok) {
+      errors.push(
+        ...evidence.gateIds.map(
+          (gateId) =>
+            `Stable 1.0 sign-off evidence for gate ${gateId} could not be verified through the GitHub Actions API.`,
+        ),
+      )
+      continue
+    }
+
+    let run
+    try {
+      run = await response.json()
+    } catch {
+      run = null
+    }
+    if (!run || run.status !== 'completed' || run.conclusion !== 'success') {
+      errors.push(
+        ...evidence.gateIds.map(
+          (gateId) =>
+            `Stable 1.0 sign-off evidence for gate ${gateId} must point to a completed successful Actions run.`,
+        ),
+      )
+      continue
+    }
+    const runIsOnReleaseHistory = await Promise.resolve()
+      .then(
+        () => typeof run.head_sha === 'string' && isReleaseAncestor(run.head_sha, releaseCommitSha),
+      )
+      .then(Boolean)
+      .catch(() => false)
+    if (run.head_branch !== 'main' || !runIsOnReleaseHistory) {
+      errors.push(
+        ...evidence.gateIds.map(
+          (gateId) =>
+            `Stable 1.0 sign-off evidence for gate ${gateId} must come from a successful main-branch run at the release commit or an ancestor.`,
+        ),
+      )
+    }
+  }
+
+  return errors
+}
+
 function getEvidenceHref(evidence) {
   const match = /^\[[^\]]+\]\(([^)]+)\)$/.exec(evidence)
   if (!match) return null
-  if (/^https:\/\/github\.com\/[^/]+\/[^/]+\/actions\/runs\/\d+(?:\/job\/\d+)?$/.test(match[1])) {
-    return match[1]
-  }
+  if (ACTION_RUN_EVIDENCE_PATTERN.test(match[1])) return match[1]
   if (/^\.\/acceptance-evidence\/[A-Za-z0-9][A-Za-z0-9._-]*\.md$/.test(match[1])) return match[1]
   return null
 }
