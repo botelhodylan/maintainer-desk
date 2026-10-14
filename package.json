@@ -25,6 +25,7 @@
     "storybook": "storybook dev -p 6006",
     "build-storybook": "storybook build",
     "test:e2e": "node scripts/test-e2e.mjs",
+    "release:preflight": "node scripts/preflight-release.mjs",
     "package:win": "pnpm build:app && electron-builder --win nsis --publish never",
     "package:mac": "pnpm build:app && electron-builder --mac dmg --publish never",
     "package:linux": "pnpm build:app && electron-builder --linux AppImage --publish never"

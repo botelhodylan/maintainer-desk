@@ -14,7 +14,7 @@ export const REQUIRED_STABLE_V1_GATE_IDS = Object.freeze([
   'BETA_FEEDBACK',
 ])
 
-function isStrictSemver(version) {
+export function isStrictSemver(version) {
   if (typeof version !== 'string') return false
 
   const match = STRICT_SEMVER_PATTERN.exec(version)
@@ -52,6 +52,59 @@ export function getReleaseValidationErrors({
   }
   if (!reachableFromMain) {
     errors.push(`Tag ${tagName} must point to a commit reachable from main.`)
+  }
+
+  errors.push(
+    ...getStableV1SignoffErrors({
+      packageVersion,
+      releaseChecklist,
+      acceptanceTestPlan,
+      evidencePathExists,
+    }),
+  )
+
+  return errors
+}
+
+export function getReleasePreflightErrors({
+  packageVersion,
+  currentBranch,
+  currentHead,
+  originMainHead,
+  worktreeClean,
+  localTagExists,
+  remoteTagExists,
+  remoteTagCheckAvailable,
+  releaseChecklist,
+  acceptanceTestPlan,
+  evidencePathExists,
+}) {
+  const errors = []
+  const tagName = `v${packageVersion}`
+
+  if (!isStrictSemver(packageVersion)) {
+    errors.push(`package.json version ${JSON.stringify(packageVersion)} must be valid SemVer.`)
+  }
+  if (currentBranch !== 'main') {
+    errors.push(
+      `Release preflight must run on main (current branch: ${currentBranch || 'detached'}).`,
+    )
+  }
+  if (worktreeClean !== true) {
+    errors.push('Release preflight requires a clean working tree.')
+  }
+  if (!currentHead || !originMainHead) {
+    errors.push('Release preflight could not verify the current main commit against origin/main.')
+  } else if (currentHead !== originMainHead) {
+    errors.push('Release preflight requires HEAD to equal the freshly fetched origin/main commit.')
+  }
+  if (localTagExists) {
+    errors.push(`Tag ${tagName} already exists locally; version tags cannot be reused.`)
+  }
+  if (remoteTagCheckAvailable !== true) {
+    errors.push(`Could not verify whether tag ${tagName} already exists on origin.`)
+  } else if (remoteTagExists) {
+    errors.push(`Tag ${tagName} already exists on origin; version tags cannot be reused.`)
   }
 
   errors.push(

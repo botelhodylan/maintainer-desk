@@ -22,24 +22,32 @@ Before a release candidate, configure the GitHub App and its two public Actions 
 
 The `main` branch requires pull requests, current results from all four checks, and resolved review conversations. Administrators follow the same rules; force pushes and branch deletion are disabled, and linear history is required. The repository accepts squash merges only and deletes merged branches automatically.
 
-An active repository ruleset protects version tags matching `v*` from updates and deletion. Create a new SemVer tag for a corrected release; do not move or reuse an existing version tag.
+An active repository ruleset makes version tags matching `v*` immutable after creation. The tag workflow validates a tag only after it has been pushed, so a rejected `v1.0.0` tag would remain and could not be corrected or reused. Run the preflight below before creating any release tag, and do not push a tag if preflight fails.
 
 ## Version and release cycle
 
 1. Pick a SemVer version and update `package.json` in a pull request. The `v`-prefixed Git tag must exactly match that version (for example, `1.0.0-rc.1` uses tag `v1.0.0-rc.1`).
 2. Merge the version change through the normal pull request checks.
-3. Create an annotated tag on the merged `main` commit and push only that tag:
+3. Update a clean local `main` and run the release preflight before creating the tag:
 
    ```powershell
    git switch main
    git pull --ff-only origin main
+   pnpm release:preflight
+   ```
+
+   The preflight fetches `origin/main`, requires the checkout to match it with no local changes, confirms the candidate tag is absent locally and remotely, and validates the stable 1.0 checklist and evidence when the version is `1.0.0`. It never creates or pushes a tag or release. A protected tag cannot be corrected or reused, so treat any preflight failure as a stop.
+
+4. After preflight passes, create an annotated tag for the exact `package.json` version and push only that tag:
+
+   ```powershell
    git tag -a v1.0.0 -m "Maintainer Desk v1.0.0"
    git push origin v1.0.0
    ```
 
-4. The tag workflow verifies that the version matches `package.json` and that the annotated tag points to a commit reachable from `main`. Before accepting stable `v1.0.0`, it also requires every checkbox in `docs/V1_RELEASE_CHECKLIST.md` to be complete and every required gate in the `Sign-off` table of `docs/V1_ACCEPTANCE_TEST_PLAN.md` to say `Pass` with a linked evidence record. Prerelease tags such as `v1.0.0-rc.1` skip stable sign-off so they can be used for the maintainer beta. The workflow then builds Windows NSIS, macOS DMG, and Linux AppImage installers, and creates a **draft** GitHub Release with generated notes and a `SHA256SUMS.txt` file. The release is not public until a maintainer publishes it. Tags containing a hyphen are marked as prereleases when published.
+5. The tag workflow verifies that the version matches `package.json` and that the annotated tag points to a commit reachable from `main`. Before accepting stable `v1.0.0`, it also requires every checkbox in `docs/V1_RELEASE_CHECKLIST.md` to be complete and every required gate in the `Sign-off` table of `docs/V1_ACCEPTANCE_TEST_PLAN.md` to say `Pass` with a linked evidence record. Prerelease tags such as `v1.0.0-rc.1` skip stable sign-off so they can be used for the maintainer beta. The workflow then builds Windows NSIS, macOS DMG, and Linux AppImage installers, and creates a **draft** GitHub Release with generated notes and a `SHA256SUMS.txt` file. The release is not public until a maintainer publishes it. Tags containing a hyphen are marked as prereleases when published.
    Review the generated notes and all three installers before publishing. Notes should explain the audience and main changes, link setup and permission instructions, list known limitations, and disclose platform-specific installation warnings. Publish a release-candidate draft only when it is ready for external beta testing; publish the stable 1.0 draft only after every gate in the [1.0 release checklist](V1_RELEASE_CHECKLIST.md) is complete and recorded.
-5. Before publishing a stable release, manually install and launch each platform build, confirm uninstall or replacement behavior, and verify the draft release checksums. Download the installers and `SHA256SUMS.txt` into the same folder. On macOS or Linux, run `sha256sum -c SHA256SUMS.txt`. In PowerShell, run:
+6. Before publishing a stable release, manually install and launch each platform build, confirm uninstall or replacement behavior, and verify the draft release checksums. Download the installers and `SHA256SUMS.txt` into the same folder. On macOS or Linux, run `sha256sum -c SHA256SUMS.txt`. In PowerShell, run:
 
    ```powershell
    Get-Content .\SHA256SUMS.txt | ForEach-Object {
