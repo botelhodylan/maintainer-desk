@@ -157,6 +157,7 @@ delete appEnvironment.MAINTAINER_DESK_GITHUB_APP_SLUG
 delete appEnvironment.MAINTAINER_DESK_VERIFY_SECURE_STORAGE
 delete appEnvironment.NODE_OPTIONS
 delete appEnvironment.ELECTRON_RUN_AS_NODE
+appEnvironment.MAINTAINER_DESK_PACKAGE_SMOKE = '1'
 
 let mountedDmg = false
 let mountPoint = null
