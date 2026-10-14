@@ -1,7 +1,10 @@
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { getReleaseValidationErrors } from './release-validation.mjs'
+import {
+  getReleaseValidationErrors,
+  verifyStableV1ActionRunEvidence,
+} from './release-validation.mjs'
 
 const repositoryRoot = fileURLToPath(new URL('../', import.meta.url))
 const { version: packageVersion } = JSON.parse(
@@ -43,6 +46,26 @@ const errors = getReleaseValidationErrors({
   acceptanceTestPlan,
   evidencePathExists: (href) => existsSync(fileURLToPath(new URL(href, acceptanceTestPlanUrl))),
 })
+
+if (errors.length === 0) {
+  const releaseCommitSha = execFileSync('git', ['rev-parse', 'HEAD'], {
+    cwd: repositoryRoot,
+    encoding: 'utf8',
+  }).trim()
+  errors.push(
+    ...(await verifyStableV1ActionRunEvidence({
+      packageVersion,
+      acceptanceTestPlan,
+      releaseCommitSha,
+      isReleaseAncestor: (runSha, releaseSha) =>
+        spawnSync('git', ['merge-base', '--is-ancestor', runSha, releaseSha], {
+          cwd: repositoryRoot,
+          stdio: 'ignore',
+        }).status === 0,
+      authorizationToken: process.env.GH_TOKEN ?? process.env.GITHUB_TOKEN,
+    })),
+  )
+}
 
 if (errors.length > 0) {
   for (const error of errors) console.error(error)

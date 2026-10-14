@@ -108,6 +108,7 @@ Fix safety, privacy, or misleading-finding problems before stable release. Add o
 ## Sign-off
 
 Give every gate the stable ID shown below. Link each passed result to an immutable CI run or a redacted evidence note committed under `docs/acceptance-evidence/`. Keep a gate open if the test was skipped, run only with mocks, or produced ambiguous evidence. Never commit raw screenshots, logs, repository names, issue titles, or source from private-repository tests; keep those raw materials local and link only the sanitized result.
+For stable `1.0.0`, Actions links in this table must resolve to completed successful runs on `main` at the release commit or one of its ancestors. The release preflight and tag validator verify run status through GitHub's Actions API and verify commit ancestry locally; an unavailable or unrelated run blocks the stable tag.
 
 | Gate ID             | Gate                                          | Result  | Evidence                                                                                                |
 | ------------------- | --------------------------------------------- | ------- | ------------------------------------------------------------------------------------------------------- |

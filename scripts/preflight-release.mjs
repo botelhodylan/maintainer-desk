@@ -1,7 +1,11 @@
 import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { getReleasePreflightErrors, isStrictSemver } from './release-validation.mjs'
+import {
+  getReleasePreflightErrors,
+  isStrictSemver,
+  verifyStableV1ActionRunEvidence,
+} from './release-validation.mjs'
 
 const repositoryRoot = fileURLToPath(new URL('../', import.meta.url))
 const { version: packageVersion } = JSON.parse(
@@ -50,6 +54,19 @@ try {
     acceptanceTestPlan,
     evidencePathExists: (href) => existsSync(fileURLToPath(new URL(href, acceptanceTestPlanUrl))),
   })
+
+  if (errors.length === 0) {
+    errors.push(
+      ...(await verifyStableV1ActionRunEvidence({
+        packageVersion,
+        acceptanceTestPlan,
+        releaseCommitSha: currentHead,
+        isReleaseAncestor: (runSha, releaseSha) =>
+          runGit(['merge-base', '--is-ancestor', runSha, releaseSha]).status === 0,
+        authorizationToken: process.env.GH_TOKEN ?? process.env.GITHUB_TOKEN,
+      })),
+    )
+  }
 
   if (fetchMain.status !== 0) {
     errors.push(`Could not fetch the latest origin/main: ${commandError(fetchMain)}`)
