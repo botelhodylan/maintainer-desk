@@ -1,5 +1,5 @@
 import { _electron as electron, expect, test } from '@playwright/test'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
 
@@ -10,6 +10,9 @@ test('desktop shell loads the sandboxed preload bridge and runs the opt-in OS se
   if (!resolvedUserDataDir.startsWith(`${tempRoot}${sep}`)) {
     throw new Error('Refusing to use an Electron test directory outside the system temp folder.')
   }
+
+  let persistedCiphertextBase64: string | null = null
+  let probePlaintext: string | null = null
 
   try {
     const app = await electron.launch({
@@ -32,7 +35,8 @@ test('desktop shell loads the sandboxed preload bridge and runs the opt-in OS se
       expect(diagnostics.state.snapshot.repositories).toEqual([])
 
       if (process.env.MAINTAINER_DESK_VERIFY_SECURE_STORAGE === '1') {
-        const storage = await app.evaluate(async ({ safeStorage }) => {
+        probePlaintext = `maintainer-desk-secure-storage-probe-${Date.now()}`
+        const storage = await app.evaluate(async ({ safeStorage }, plaintext) => {
           const encryptionAvailable = await safeStorage.isAsyncEncryptionAvailable()
           const backend =
             process.platform === 'linux' ? safeStorage.getSelectedStorageBackend() : null
@@ -44,10 +48,10 @@ test('desktop shell loads the sandboxed preload bridge and runs the opt-in OS se
               usable,
               roundTrip: false,
               plaintextInCiphertext: false,
+              ciphertextBase64: null,
             }
           }
 
-          const plaintext = `maintainer-desk-secure-storage-probe-${Date.now()}`
           const ciphertext = await safeStorage.encryptStringAsync(plaintext)
           const decrypted = await safeStorage.decryptStringAsync(ciphertext)
           return {
@@ -55,8 +59,9 @@ test('desktop shell loads the sandboxed preload bridge and runs the opt-in OS se
             usable,
             roundTrip: decrypted.result === plaintext,
             plaintextInCiphertext: ciphertext.includes(Buffer.from(plaintext, 'utf8')),
+            ciphertextBase64: ciphertext.toString('base64'),
           }
-        })
+        }, probePlaintext)
 
         expect(storage.platform).toBe(process.platform)
         expect(diagnostics.state.snapshotStorage).toBe(storage.usable ? 'secure' : 'session-only')
@@ -64,10 +69,43 @@ test('desktop shell loads the sandboxed preload bridge and runs the opt-in OS se
         if (storage.usable) {
           expect(storage.roundTrip).toBe(true)
           expect(storage.plaintextInCiphertext).toBe(false)
+          expect(storage.ciphertextBase64).toBeTruthy()
+          persistedCiphertextBase64 = storage.ciphertextBase64
         }
       }
     } finally {
       await app.close()
+    }
+
+    if (persistedCiphertextBase64 && probePlaintext) {
+      const ciphertextPath = join(resolvedUserDataDir, 'secure-storage-restart-probe.enc')
+      await writeFile(ciphertextPath, Buffer.from(persistedCiphertextBase64, 'base64'), {
+        mode: 0o600,
+      })
+      const persistedCiphertext = await readFile(ciphertextPath)
+      expect(persistedCiphertext.includes(Buffer.from(probePlaintext, 'utf8'))).toBe(false)
+
+      const restartedApp = await electron.launch({
+        args: [`--user-data-dir=${userDataDir}`, resolve('.')],
+      })
+      try {
+        const page = await restartedApp.firstWindow()
+        await expect(page.getByText('Sample workspace')).toBeVisible()
+        const restored = await restartedApp.evaluate(
+          async ({ safeStorage }, { ciphertextBase64, plaintext }) => {
+            const decrypted = await safeStorage.decryptStringAsync(
+              Buffer.from(ciphertextBase64, 'base64'),
+            )
+            return decrypted.result === plaintext
+          },
+          { ciphertextBase64: persistedCiphertext.toString('base64'), plaintext: probePlaintext },
+        )
+        expect(restored).toBe(true)
+      } finally {
+        await restartedApp.close()
+        await rm(ciphertextPath, { force: true })
+      }
+      await expect(readFile(ciphertextPath)).rejects.toMatchObject({ code: 'ENOENT' })
     }
   } finally {
     await rm(resolvedUserDataDir, { recursive: true, force: true })
