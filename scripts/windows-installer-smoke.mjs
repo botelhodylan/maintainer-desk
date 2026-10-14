@@ -184,7 +184,11 @@ async function launchAndVerifyInstalledVersion(
     return {
       userDataPath: applicationUserDataPath,
       snapshotPersisted: seedSnapshot
-        ? await persistEncryptedUpgradeSmokeSnapshot(app, applicationUserDataPath)
+        ? await persistEncryptedUpgradeSmokeSnapshot(
+            app,
+            applicationUserDataPath,
+            state.canRemember,
+          )
         : false,
     }
   } finally {

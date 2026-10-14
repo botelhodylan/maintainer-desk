@@ -29,13 +29,15 @@ export function upgradeSmokeSnapshotJson() {
   return JSON.stringify(upgradeSmokeSnapshot)
 }
 
-export async function persistEncryptedUpgradeSmokeSnapshot(app, userDataDirectory) {
+export async function persistEncryptedUpgradeSmokeSnapshot(
+  app,
+  userDataDirectory,
+  secureStorageAvailable,
+) {
+  if (!secureStorageAvailable) return false
+
   const serialized = upgradeSmokeSnapshotJson()
   const encryptedBase64 = await app.evaluate(async ({ safeStorage }, plaintext) => {
-    const encryptionAvailable = await safeStorage.isAsyncEncryptionAvailable()
-    const backend = process.platform === 'linux' ? safeStorage.getSelectedStorageBackend() : null
-    if (!encryptionAvailable || backend === 'basic_text') return null
-
     const ciphertext = await safeStorage.encryptStringAsync(plaintext)
     if (ciphertext.includes(Buffer.from(plaintext, 'utf8'))) {
       throw new Error('OS secure storage returned ciphertext containing the snapshot text.')
