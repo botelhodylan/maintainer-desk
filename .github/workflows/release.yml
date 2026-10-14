@@ -31,6 +31,8 @@ jobs:
       - name: Validate the version, annotated tag, and main ancestry
         env:
           GH_TOKEN: ${{ github.token }}
+          MAINTAINER_DESK_GITHUB_APP_CLIENT_ID: ${{ vars.MAINTAINER_DESK_GITHUB_APP_CLIENT_ID }}
+          MAINTAINER_DESK_GITHUB_APP_SLUG: ${{ vars.MAINTAINER_DESK_GITHUB_APP_SLUG }}
         run: node scripts/validate-release-tag.mjs
 
   package:

@@ -18,7 +18,7 @@ Review Chromatic changes on the pull request before merging. `chromatic.config.j
 
 The repository temporarily holds TypeScript major updates in Dependabot because its current `typescript-eslint` parser does not support TypeScript 7. Remove the hold only after a compatible parser is selected and the complete CI matrix passes.
 
-Before a release candidate, configure the GitHub App and its two public Actions variables as described in [GitHub App setup](GITHUB_APP_SETUP.md). The packaging workflows embed the Client ID and slug so the installed app can offer device authorization. Missing variables intentionally leave the App path disabled. Never add the App client secret to a desktop build.
+Before a release candidate, configure the GitHub App and its two public Actions variables as described in [GitHub App setup](GITHUB_APP_SETUP.md). The packaging workflows embed the Client ID and slug so the installed app can offer device authorization. Normal PR CI can run without these variables, but 1.0.0 RC/stable preflight and tag validation reject missing or malformed App configuration. Never add the App client secret to a desktop build.
 
 The `main` branch requires pull requests, current results from all four checks, and resolved review conversations. Administrators follow the same rules; force pushes and branch deletion are disabled, and linear history is required. The repository accepts squash merges only and deletes merged branches automatically.
 
@@ -36,7 +36,7 @@ An active repository ruleset makes version tags matching `v*` immutable after cr
    pnpm release:preflight
    ```
 
-   The preflight fetches `origin/main`, requires the checkout to match it with no local changes, confirms the candidate tag is absent locally and remotely, and validates the stable 1.0 checklist and evidence when the version is `1.0.0`. Any Actions run linked from the sign-off table must be successful on `main` at the release commit or an ancestor. The preflight verifies those runs through GitHub's Actions API and Git history. It never creates or pushes a tag or release. A protected tag cannot be corrected or reused, so treat any preflight failure as a stop.
+   The preflight fetches `origin/main`, requires the checkout to match it with no local changes, confirms the candidate tag is absent locally and remotely, and requires valid GitHub App Client ID/slug configuration for `1.0.0` RC and stable builds. For stable `1.0.0`, it also validates the release checklist and evidence. Any Actions run linked from the sign-off table must be successful on `main` at the release commit or an ancestor. The preflight verifies those runs through GitHub's Actions API and Git history. It never creates or pushes a tag or release. A protected tag cannot be corrected or reused, so treat any preflight failure as a stop.
 
 4. After preflight passes, create an annotated tag for the exact `package.json` version and push only that tag:
 

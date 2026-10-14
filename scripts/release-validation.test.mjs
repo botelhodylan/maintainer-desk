@@ -10,6 +10,11 @@ import {
 } from './release-validation.mjs'
 
 describe('release tag validation', () => {
+  const appReleaseConfig = {
+    githubAppClientId: 'Iv1.example',
+    githubAppSlug: 'maintainer-desk',
+  }
+
   it.each([
     ['v0.1.0', '0.1.0'],
     ['v1.0.0-rc.1', '1.0.0-rc.1'],
@@ -20,6 +25,7 @@ describe('release tag validation', () => {
         packageVersion,
         tagObjectType: 'tag',
         reachableFromMain: true,
+        ...(packageVersion.startsWith('1.0.0-') ? appReleaseConfig : {}),
       }),
     ).toEqual([])
   })
@@ -90,6 +96,7 @@ describe('release tag validation', () => {
       packageVersion: '1.0.0',
       tagObjectType: 'tag',
       reachableFromMain: true,
+      ...appReleaseConfig,
       releaseChecklist,
       acceptanceTestPlan,
       evidencePathExists: () => true,
@@ -101,6 +108,7 @@ describe('release tag validation', () => {
       packageVersion: '1.0.0',
       tagObjectType: 'tag',
       reachableFromMain: true,
+      ...appReleaseConfig,
       releaseChecklist: releaseChecklist.replace('[x]', '[ ]'),
       acceptanceTestPlan: acceptanceTestPlan.replace(
         /^\| CHROMATIC \|.*$/m,
@@ -128,6 +136,7 @@ describe('release tag validation', () => {
         packageVersion: '1.0.0',
         tagObjectType: 'tag',
         reachableFromMain: true,
+        ...appReleaseConfig,
         releaseChecklist: '- [x] All gates passed.\n',
         acceptanceTestPlan,
       }),
@@ -147,6 +156,7 @@ describe('release tag validation', () => {
         packageVersion: '1.0.0',
         tagObjectType: 'tag',
         reachableFromMain: true,
+        ...appReleaseConfig,
         releaseChecklist: '- [x] All gates passed.\n',
         acceptanceTestPlan,
         evidencePathExists: () => true,
@@ -344,6 +354,7 @@ describe('release tag validation', () => {
         packageVersion: '1.0.0',
         tagObjectType: 'tag',
         reachableFromMain: true,
+        ...appReleaseConfig,
         releaseChecklist: '- [x] All gates passed.\n',
         acceptanceTestPlan,
         evidencePathExists: () => true,
@@ -351,15 +362,43 @@ describe('release tag validation', () => {
     ).toContain('Stable 1.0 sign-off gate CHROMATIC must have Result "Pass".')
   })
 
-  it('does not require stable launch sign-off for prerelease candidates', () => {
+  it('allows a prerelease with valid App configuration without requiring stable sign-off', () => {
     expect(
       getReleaseValidationErrors({
         tagName: 'v1.0.0-rc.1',
         packageVersion: '1.0.0-rc.1',
         tagObjectType: 'tag',
         reachableFromMain: true,
+        ...appReleaseConfig,
       }),
     ).toEqual([])
+  })
+
+  it('requires valid GitHub App build settings for 1.0 RC releases', () => {
+    const missing = getReleaseValidationErrors({
+      tagName: 'v1.0.0-rc.1',
+      packageVersion: '1.0.0-rc.1',
+      tagObjectType: 'tag',
+      reachableFromMain: true,
+    })
+    const invalidSlug = getReleaseValidationErrors({
+      tagName: 'v1.0.0-rc.1',
+      packageVersion: '1.0.0-rc.1',
+      tagObjectType: 'tag',
+      reachableFromMain: true,
+      ...appReleaseConfig,
+      githubAppSlug: 'not/a/slug',
+    })
+
+    expect(missing).toContain(
+      'A 1.0.0 RC or stable release requires a non-empty MAINTAINER_DESK_GITHUB_APP_CLIENT_ID.',
+    )
+    expect(missing).toContain(
+      'A 1.0.0 RC or stable release requires MAINTAINER_DESK_GITHUB_APP_SLUG with 1-100 letters, digits, or hyphens.',
+    )
+    expect(invalidSlug).toContain(
+      'A 1.0.0 RC or stable release requires MAINTAINER_DESK_GITHUB_APP_SLUG with 1-100 letters, digits, or hyphens.',
+    )
   })
 
   it('keeps the acceptance-plan gate IDs aligned with the stable release validator', () => {

@@ -39,6 +39,8 @@ export function getReleaseValidationErrors({
   packageVersion,
   tagObjectType,
   reachableFromMain,
+  githubAppClientId,
+  githubAppSlug,
   releaseChecklist,
   acceptanceTestPlan,
   evidencePathExists,
@@ -57,6 +59,7 @@ export function getReleaseValidationErrors({
   if (!reachableFromMain) {
     errors.push(`Tag ${tagName} must point to a commit reachable from main.`)
   }
+  errors.push(...getV1GitHubAppConfigErrors({ packageVersion, githubAppClientId, githubAppSlug }))
 
   errors.push(
     ...getStableV1SignoffErrors({
@@ -79,6 +82,8 @@ export function getReleasePreflightErrors({
   localTagExists,
   remoteTagExists,
   remoteTagCheckAvailable,
+  githubAppClientId,
+  githubAppSlug,
   releaseChecklist,
   acceptanceTestPlan,
   evidencePathExists,
@@ -110,6 +115,7 @@ export function getReleasePreflightErrors({
   } else if (remoteTagExists) {
     errors.push(`Tag ${tagName} already exists on origin; version tags cannot be reused.`)
   }
+  errors.push(...getV1GitHubAppConfigErrors({ packageVersion, githubAppClientId, githubAppSlug }))
 
   errors.push(
     ...getStableV1SignoffErrors({
@@ -120,6 +126,29 @@ export function getReleasePreflightErrors({
     }),
   )
 
+  return errors
+}
+
+function getV1GitHubAppConfigErrors({ packageVersion, githubAppClientId, githubAppSlug }) {
+  const versionWithoutBuild =
+    typeof packageVersion === 'string' ? packageVersion.split('+', 1)[0] : ''
+  if (versionWithoutBuild !== '1.0.0' && !versionWithoutBuild.startsWith('1.0.0-')) return []
+
+  const errors = []
+  if (
+    typeof githubAppClientId !== 'string' ||
+    !githubAppClientId.trim() ||
+    /\s/.test(githubAppClientId)
+  ) {
+    errors.push(
+      'A 1.0.0 RC or stable release requires a non-empty MAINTAINER_DESK_GITHUB_APP_CLIENT_ID.',
+    )
+  }
+  if (typeof githubAppSlug !== 'string' || !/^[A-Za-z0-9-]{1,100}$/.test(githubAppSlug)) {
+    errors.push(
+      'A 1.0.0 RC or stable release requires MAINTAINER_DESK_GITHUB_APP_SLUG with 1-100 letters, digits, or hyphens.',
+    )
+  }
   return errors
 }
 

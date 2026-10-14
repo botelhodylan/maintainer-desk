@@ -45,6 +45,7 @@ Run the [1.0 acceptance test plan](V1_ACCEPTANCE_TEST_PLAN.md) for the private-r
 - [x] Provide setup, permissions, troubleshooting, contribution, vulnerability-reporting, Apache-2.0 license, and release-process documentation; review generated release notes before a stable announcement.
 - [x] Require a pull request and all four quality/packaging checks before merging to `main`; keep checks up to date and block force pushes.
 - [x] Protect `v*` version tags from updates and deletion so releases stay tied to their original source commit.
+- [x] Block 1.0.0 RC and stable packaging when the public GitHub App Client ID or slug is missing or malformed, in both preflight and tag validation.
 - [x] Configure tagged releases to create draft releases only for version-matched tags that point to `main`; publish the stable 1.0 draft only after the remaining launch gates are complete.
 - [x] Unit-test release validation for exact package-version matching, annotated tags, and ancestry on `main`.
 - [x] Block stable `1.0.0` tags until every release-checklist item is checked and every required acceptance gate has a passing result with linked evidence; verify Actions evidence succeeded on the exact release commit, and allow prerelease candidates to support beta testing.

@@ -50,6 +50,8 @@ try {
     localTagExists,
     remoteTagExists,
     remoteTagCheckAvailable,
+    githubAppClientId: process.env.MAINTAINER_DESK_GITHUB_APP_CLIENT_ID,
+    githubAppSlug: process.env.MAINTAINER_DESK_GITHUB_APP_SLUG,
     releaseChecklist,
     acceptanceTestPlan,
     evidencePathExists: (href) => existsSync(fileURLToPath(new URL(href, acceptanceTestPlanUrl))),
