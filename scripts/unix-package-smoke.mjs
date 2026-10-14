@@ -8,6 +8,7 @@ import {
   mkdirSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   rmSync,
   statSync,
 } from 'node:fs'
@@ -248,8 +249,10 @@ try {
   }
 
   const userDataPath = await launchAndVerify(installedExecutable, appEnvironment, profileDirectory)
+  const canonicalTestRoot = realpathSync(testRoot)
+  const canonicalUserDataPath = realpathSync(userDataPath)
   assert.ok(
-    isWithin(testRoot, userDataPath),
+    isWithin(canonicalTestRoot, canonicalUserDataPath),
     `Packaged app wrote outside its isolated profile: ${userDataPath}`,
   )
   assert.equal(
