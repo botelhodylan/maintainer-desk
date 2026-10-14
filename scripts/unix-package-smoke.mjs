@@ -57,11 +57,30 @@ function withTimeout(promise, timeoutMs, operation) {
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer))
 }
 
-async function closeApp(app) {
+async function closeApp(app, shutdownDiagnostics) {
   const childProcess = app.process()
+  const closePromise = app.close()
   try {
-    await withTimeout(app.close(), 15_000, 'Closing the packaged app')
+    await withTimeout(
+      closePromise,
+      process.platform === 'darwin' ? 3_000 : 15_000,
+      'Closing the packaged app',
+    )
   } catch (error) {
+    const completedMacQuit =
+      process.platform === 'darwin' &&
+      shutdownDiagnostics.quitEventObserved &&
+      shutdownDiagnostics.nodeExitObserved
+    if (completedMacQuit) {
+      console.warn(
+        '[package smoke] Electron completed its quit and Node exit events, but macOS kept the native process alive; stopping the isolated smoke process.',
+      )
+      if (childProcess.exitCode === null && childProcess.signalCode === null) {
+        childProcess.kill('SIGKILL')
+      }
+      await withTimeout(closePromise, 5_000, 'Stopping the packaged app after macOS teardown')
+      return
+    }
     if (childProcess.exitCode === null && childProcess.signalCode === null) {
       childProcess.kill('SIGKILL')
     }
@@ -78,8 +97,19 @@ async function launchAndVerify(executablePath, environment, profileDirectory) {
     timeout: 60_000,
   })
   const childProcess = app.process()
+  const shutdownDiagnostics = {
+    quitEventObserved: false,
+    nodeExitObserved: false,
+  }
   childProcess.stdout?.on('data', (output) => {
-    console.log(`[packaged app stdout] ${String(output).trimEnd()}`)
+    const text = String(output)
+    if (text.includes('[package-smoke] Application quit event received (0);')) {
+      shutdownDiagnostics.quitEventObserved = true
+    }
+    if (text.includes('[package-smoke] Node process exit event received (0).')) {
+      shutdownDiagnostics.nodeExitObserved = true
+    }
+    console.log(`[packaged app stdout] ${text.trimEnd()}`)
   })
   childProcess.stderr?.on('data', (output) => {
     console.error(`[packaged app stderr] ${String(output).trimEnd()}`)
@@ -123,7 +153,7 @@ async function launchAndVerify(executablePath, environment, profileDirectory) {
   } finally {
     console.log('Closing the packaged app.')
     try {
-      await closeApp(app)
+      await closeApp(app, shutdownDiagnostics)
     } catch (error) {
       const cleanupMessage = error instanceof Error ? error.message : String(error)
       console.error(`Packaged app cleanup failed: ${cleanupMessage}`)
