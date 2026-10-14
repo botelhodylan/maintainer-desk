@@ -113,7 +113,7 @@ Give every gate the stable ID shown below. Link each passed result to an immutab
 | PARTIAL_PERMISSIONS | Partial permission and unavailable coverage   | Pending |                                                                                                         |
 | PR_CREATION         | Optional pull-request creation                | Pending |                                                                                                         |
 | REMEMBER_ME         | Remember me and secure-store failure          | Pending | [cross-platform CI provider probe](./acceptance-evidence/ci-secure-storage-provider-probe.md)           |
-| WINDOWS_INSTALL     | Windows install, upgrade, launch, and removal | Pending |                                                                                                         |
+| WINDOWS_INSTALL     | Windows install, upgrade, launch, and removal | Pending | [partial evidence](./acceptance-evidence/windows-installer-smoke.md); upgrade remains open              |
 | MACOS_INSTALL       | macOS install, upgrade, launch, and removal   | Pending |                                                                                                         |
 | LINUX_INSTALL       | Linux install, upgrade, launch, and removal   | Pending |                                                                                                         |
 | BETA_FEEDBACK       | Maintainer beta feedback and follow-ups       | Pending |                                                                                                         |
