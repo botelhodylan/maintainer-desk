@@ -1,14 +1,21 @@
 # Windows installer smoke (partial)
 
 - App version: `0.1.0`
-- Tested commit: `a9f7b2f7b64916e1e88cd4f505cc19fcbed78e64`
-- Date: 2026-10-13
+- Tested commit: `ecead48986999e7996ef5aded643e33204c736e0`
+- Date: `2026-10-13`
 - OS: Windows 11 Pro, version `10.0.26200`, build `26200`
-- Command: `pnpm package:win`
+- Build: `pnpm build:app`, then `electron-builder --win nsis --publish never --config.directories.output=<temporary-directory>`
 - Installer: `Maintainer Desk Setup 0.1.0.exe`
-- SHA-256: `12224128C910CCED0CB23F9C42548D7E1114DEC482EDDBF37A4BDE2B1C186AFD`
+- SHA-256: `9B3165970441F08D83FFC49FC3F4B22D5AC99E79554ABDAC9C70A688F535996B`
 - Authenticode status: `NotSigned`
-- Result: silent installation into a fresh temporary directory succeeded; the app appeared in the current-user uninstall registry, launched with a responsive `Maintainer Desk` window, and closed normally. Silent uninstall removed the temporary installation and its uninstall registry entry.
-- Data handling: no GitHub token or repository data was used. Temporary installer files were kept outside the repository.
 
-This is a partial smoke, not the release-candidate gate. It did not verify an official release-candidate download or `SHA256SUMS.txt`, record the SmartScreen warning, upgrade an existing installation, or determine whether uninstall preserves or clears app data and OS credentials. The `WINDOWS_INSTALL` gate remains Pending until the full acceptance plan is completed.
+## Results
+
+- Silent installation into a unique temporary directory succeeded. The app executable and current-user uninstall registration appeared.
+- Playwright launched the installed executable with a disposable `--user-data-dir` and temporary `APPDATA`/`LOCALAPPDATA` paths. The window title was `Maintainer Desk`, `Sample workspace` appeared, and GitHub connection state was `false`.
+- The isolated test tree contained no `github-token.enc`. No GitHub credential or repository was used.
+- Silent uninstall exited successfully, removed the isolated install directory and its current-user uninstall registration, and left the disposable browser profile intact. The temporary installer and test data were then removed.
+- The build was local and unsigned. It did not exercise the warning shown for an installer downloaded from GitHub.
+- The existing checkout `release/` artifacts were not modified.
+
+This is a partial smoke, not the release-candidate gate. It does not verify an official release-candidate download or `SHA256SUMS.txt`, the exact SmartScreen prompt, an upgrade over a previous release candidate, or retention and deletion of real app data and OS credentials. It did not connect to the private sandbox. Keep `WINDOWS_INSTALL` Pending until the remaining steps in the [acceptance test plan](../V1_ACCEPTANCE_TEST_PLAN.md) are complete.
