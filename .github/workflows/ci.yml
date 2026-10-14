@@ -107,3 +107,7 @@ jobs:
 
       - name: Build installer
         run: pnpm ${{ matrix.script }}
+
+      - name: Smoke-test the installed Windows app
+        if: matrix.platform == 'Windows'
+        run: node scripts/windows-installer-smoke.mjs
