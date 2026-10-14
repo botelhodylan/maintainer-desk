@@ -33,4 +33,36 @@ describe('tagged release workflow', () => {
 
     expect(prepareAssets.run).toBe('node scripts/prepare-release-assets.mjs')
   })
+
+  it('smoke-tests each packaged app before retaining release assets', () => {
+    const steps = workflow.jobs.package.steps
+    const buildIndex = steps.findIndex(({ name }) => name === 'Build installer')
+    const windowsSmokeIndex = steps.findIndex(
+      ({ name }) => name === 'Smoke-test the installed Windows package',
+    )
+    const macSmokeIndex = steps.findIndex(
+      ({ name }) => name === 'Smoke-test the packaged macOS app',
+    )
+    const linuxSmokeIndex = steps.findIndex(({ name }) => name === 'Smoke-test the Linux AppImage')
+    const retainIndex = steps.findIndex(({ name }) => name === 'Retain installer for publishing')
+
+    expect(steps[windowsSmokeIndex]).toMatchObject({
+      if: "matrix.platform == 'Windows'",
+      run: 'node scripts/windows-installer-smoke.mjs',
+    })
+    expect(steps[macSmokeIndex]).toMatchObject({
+      if: "matrix.platform == 'macOS'",
+      run: 'node scripts/unix-package-smoke.mjs',
+    })
+    expect(steps[linuxSmokeIndex]).toMatchObject({
+      if: "matrix.platform == 'Linux'",
+      run: 'xvfb-run -a node scripts/unix-package-smoke.mjs',
+    })
+    expect(buildIndex).toBeLessThan(windowsSmokeIndex)
+    expect(buildIndex).toBeLessThan(macSmokeIndex)
+    expect(buildIndex).toBeLessThan(linuxSmokeIndex)
+    expect(windowsSmokeIndex).toBeLessThan(retainIndex)
+    expect(macSmokeIndex).toBeLessThan(retainIndex)
+    expect(linuxSmokeIndex).toBeLessThan(retainIndex)
+  })
 })

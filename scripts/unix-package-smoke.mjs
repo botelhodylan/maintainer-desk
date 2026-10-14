@@ -1,0 +1,182 @@
+import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  mkdtempSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  relative,
+  rmSync,
+  statSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { _electron as electron, expect } from '@playwright/test'
+
+const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const packageJson = JSON.parse(readFileSync(join(projectRoot, 'package.json'), 'utf8'))
+const productName = packageJson.build.productName
+const releaseDirectory = join(projectRoot, 'release')
+
+function run(command, args, timeout = 120_000) {
+  const result = spawnSync(command, args, {
+    encoding: 'utf8',
+    timeout,
+    maxBuffer: 1024 * 1024,
+  })
+
+  if (result.error) throw result.error
+  if (result.status === null) throw new Error(`${command} timed out or was terminated.`)
+  if (result.status !== 0) {
+    throw new Error(`${command} exited with ${result.status}: ${result.stderr || result.stdout}`)
+  }
+
+  return result
+}
+
+function isWithin(parent, candidate) {
+  const relativePath = relative(parent, candidate)
+  return (
+    relativePath === '' ||
+    (!isAbsolute(relativePath) && relativePath !== '..' && !relativePath.startsWith(`..${sep}`))
+  )
+}
+
+async function launchAndVerify(executablePath, environment, profileDirectory) {
+  const app = await electron.launch({
+    executablePath,
+    args: [`--user-data-dir=${profileDirectory}`, '--no-sandbox'],
+    env: environment,
+    timeout: 60_000,
+  })
+
+  try {
+    const page = await app.firstWindow()
+    await expect(page.getByText('Sample workspace')).toBeVisible({ timeout: 30_000 })
+    assert.equal(await page.title(), productName)
+
+    const state = await page.evaluate('(async () => globalThis.maintainerDesk.getState())()')
+    assert.equal(state.connected, false, 'A fresh install must not be connected to GitHub.')
+    assert.deepEqual(
+      state.snapshot.repositories,
+      [],
+      'A fresh install must not show repositories from another profile.',
+    )
+
+    const userDataPath = await app.evaluate(({ app: electronApp }) =>
+      electronApp.getPath('userData'),
+    )
+    return userDataPath
+  } finally {
+    await app.close()
+  }
+}
+
+assert.ok(['darwin', 'linux'].includes(process.platform), 'Run this smoke test on macOS or Linux.')
+assert.ok(existsSync(releaseDirectory), `Package output directory not found: ${releaseDirectory}`)
+
+const expectedExtension = process.platform === 'darwin' ? '.dmg' : '.AppImage'
+const packageFiles = readdirSync(releaseDirectory)
+  .filter((file) => file.toLowerCase().endsWith(expectedExtension.toLowerCase()))
+  .map((file) => join(releaseDirectory, file))
+assert.equal(
+  packageFiles.length,
+  1,
+  `Expected one ${expectedExtension} package in ${releaseDirectory}.`,
+)
+
+const temporaryDirectory = resolve(tmpdir())
+const testRoot = mkdtempSync(join(temporaryDirectory, 'maintainer-desk-package-smoke-'))
+assert.ok(
+  isWithin(temporaryDirectory, testRoot),
+  'Smoke test files must stay under the OS temp folder.',
+)
+
+const homeDirectory = join(testRoot, 'home')
+const profileDirectory = join(testRoot, 'electron-profile')
+const installDirectory = join(testRoot, 'installed-app')
+const configurationDirectory = join(testRoot, 'config')
+mkdirSync(homeDirectory)
+mkdirSync(profileDirectory)
+mkdirSync(installDirectory)
+
+const appEnvironment = {
+  ...process.env,
+  HOME: homeDirectory,
+  XDG_CONFIG_HOME: configurationDirectory,
+  XDG_CACHE_HOME: join(testRoot, 'cache'),
+  XDG_DATA_HOME: join(testRoot, 'data'),
+  APPIMAGE_EXTRACT_AND_RUN: '1',
+}
+for (const key of Object.keys(appEnvironment)) {
+  if (/TOKEN|SECRET|CREDENTIAL|PRIVATE[_-]?KEY/i.test(key)) delete appEnvironment[key]
+}
+delete appEnvironment.MAINTAINER_DESK_GITHUB_APP_CLIENT_ID
+delete appEnvironment.MAINTAINER_DESK_GITHUB_APP_SLUG
+delete appEnvironment.MAINTAINER_DESK_VERIFY_SECURE_STORAGE
+delete appEnvironment.NODE_OPTIONS
+delete appEnvironment.ELECTRON_RUN_AS_NODE
+
+let mountedDmg = false
+let mountPoint = null
+
+try {
+  let installedExecutable
+
+  if (process.platform === 'darwin') {
+    mountPoint = join(testRoot, 'mounted-dmg')
+    mkdirSync(mountPoint)
+    run('hdiutil', ['attach', '-readonly', '-nobrowse', '-mountpoint', mountPoint, packageFiles[0]])
+    mountedDmg = true
+
+    const sourceBundle = join(mountPoint, `${productName}.app`)
+    const installedBundle = join(installDirectory, `${productName}.app`)
+    assert.ok(existsSync(sourceBundle), `Disk image does not contain ${productName}.app.`)
+    run('ditto', [sourceBundle, installedBundle], 180_000)
+
+    const infoPlist = join(installedBundle, 'Contents', 'Info.plist')
+    const executableName = run('plutil', [
+      '-extract',
+      'CFBundleExecutable',
+      'raw',
+      infoPlist,
+    ]).stdout.trim()
+    installedExecutable = join(installedBundle, 'Contents', 'MacOS', executableName)
+    assert.ok(existsSync(installedExecutable), 'Copied app bundle is missing its executable.')
+  } else {
+    const installedImage = join(installDirectory, packageFiles[0].split(/[\\/]/).at(-1))
+    copyFileSync(packageFiles[0], installedImage)
+    chmodSync(installedImage, statSync(installedImage).mode | 0o111)
+    installedExecutable = installedImage
+  }
+
+  const userDataPath = await launchAndVerify(installedExecutable, appEnvironment, profileDirectory)
+  assert.ok(
+    isWithin(testRoot, userDataPath),
+    `Packaged app wrote outside its isolated profile: ${userDataPath}`,
+  )
+  assert.equal(
+    existsSync(join(userDataPath, 'github-token.enc')),
+    false,
+    'Fresh installation unexpectedly persisted a GitHub token.',
+  )
+
+  rmSync(installDirectory, { recursive: true, force: true })
+  assert.equal(existsSync(installDirectory), false, 'Could not remove the installed app copy.')
+  assert.ok(existsSync(userDataPath), 'Removing the app unexpectedly removed its user data.')
+
+  console.log(
+    `${process.platform} package smoke passed: ${packageJson.version}; installed package launched disconnected and was removed; GitHub disconnected.`,
+  )
+} finally {
+  if (mountedDmg && mountPoint) {
+    run('hdiutil', ['detach', mountPoint, '-quiet'])
+  }
+
+  assert.ok(isWithin(temporaryDirectory, testRoot), 'Refusing cleanup outside the OS temp folder.')
+  rmSync(testRoot, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 })
+}
