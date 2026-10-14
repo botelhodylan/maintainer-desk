@@ -15,7 +15,7 @@ Run the [1.0 acceptance test plan](V1_ACCEPTANCE_TEST_PLAN.md) for the private-r
 - [x] Include a demo workspace that works without a GitHub token.
 - [x] Include GitHub code-scanning security alerts, with honest unavailable states when code scanning is disabled or access is missing.
 - [x] Make scan time, stale cache, rate limits, partial permissions, and unsupported evidence easy to understand in the UI.
-- [ ] Populate code-quality findings from GitHub check runs using read-only GitHub App authentication; keep check-run coverage explicitly unavailable for fine-grained PAT connections.
+- [ ] Prove private check-run access with the supported read-only credential path. GitHub's Checks API reference allows fine-grained tokens with Checks: read, but the PAT permission reference and the sandbox token form currently do not expose that permission; use read-only GitHub App authentication when PAT access is unavailable. Keep coverage explicitly unavailable whenever Checks: read is not granted.
 - [x] Keep category boundaries clear: dependency freshness comes from Dependabot/Renovate alerts and PRs plus opt-in direct checks for supported npm lockfiles; code quality comes from GitHub check results. Other package registries and in-app language linters stay out of 1.0.
 
 ## Safe fixes and privacy
