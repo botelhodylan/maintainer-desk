@@ -100,7 +100,7 @@ Give every gate the stable ID shown below. Link each passed result to an immutab
 | PRIVATE_SCAN        | Private-repository permissions and scan       | Pending |                                                                                                         |
 | PARTIAL_PERMISSIONS | Partial permission and unavailable coverage   | Pending |                                                                                                         |
 | PR_CREATION         | Optional pull-request creation                | Pending |                                                                                                         |
-| REMEMBER_ME         | Remember me and secure-store failure          | Pending | [Partial Windows secure-storage provider probe](./acceptance-evidence/windows-secure-storage-probe.md)  |
+| REMEMBER_ME         | Remember me and secure-store failure          | Pending | [cross-platform CI provider probe](./acceptance-evidence/ci-secure-storage-provider-probe.md)           |
 | WINDOWS_INSTALL     | Windows install, upgrade, launch, and removal | Pending |                                                                                                         |
 | MACOS_INSTALL       | macOS install, upgrade, launch, and removal   | Pending |                                                                                                         |
 | LINUX_INSTALL       | Linux install, upgrade, launch, and removal   | Pending |                                                                                                         |
