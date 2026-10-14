@@ -16,6 +16,8 @@ const EMPTY_SNAPSHOT: LocalSnapshot = {
   registryChecksEnabled: false,
 }
 const ENCRYPTED_SNAPSHOT_PREFIX = 'MAINTAINER_DESK_SNAPSHOT_V1:'
+const SECURE_STORAGE_PROBE_TIMEOUT_MS = 2_000
+let processSecureStorageProbeTimedOut = false
 
 export type SnapshotReadResult = {
   snapshot: LocalSnapshot
@@ -140,11 +142,28 @@ function canUseSecureStorage(platform: NodeJS.Platform): Promise<boolean> {
 
 export async function getRememberMeAvailability(
   platform: NodeJS.Platform = process.platform,
+  timeoutMs = SECURE_STORAGE_PROBE_TIMEOUT_MS,
 ): Promise<boolean> {
+  if (platform === process.platform && processSecureStorageProbeTimedOut) return false
+
+  let timeoutId: NodeJS.Timeout | undefined
+  let timedOut = false
   try {
-    return await canUseSecureStorage(platform)
+    const available = await Promise.race([
+      canUseSecureStorage(platform),
+      new Promise<boolean>((resolve) => {
+        timeoutId = setTimeout(() => {
+          timedOut = true
+          resolve(false)
+        }, timeoutMs)
+      }),
+    ])
+    if (timedOut && platform === process.platform) processSecureStorageProbeTimedOut = true
+    return available
   } catch {
     return false
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId)
   }
 }
 

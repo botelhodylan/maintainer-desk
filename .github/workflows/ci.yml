@@ -112,6 +112,16 @@ jobs:
         if: matrix.platform == 'Windows'
         run: node scripts/windows-installer-smoke.mjs
 
+      - name: Smoke-test the packaged macOS app
+        if: matrix.platform == 'macOS'
+        timeout-minutes: 12
+        run: node scripts/unix-package-smoke.mjs
+
+      - name: Smoke-test the Linux AppImage
+        if: matrix.platform == 'Linux'
+        timeout-minutes: 12
+        run: xvfb-run -a node scripts/unix-package-smoke.mjs
+
       - name: Probe the native secure-storage provider
         if: ${{ matrix.platform != 'Linux' }}
         env:

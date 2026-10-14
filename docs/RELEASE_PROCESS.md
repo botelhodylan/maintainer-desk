@@ -12,6 +12,8 @@ Maintainer Desk ships from `main`. Changes move through a short-lived branch and
 
 Pull requests require the full CI matrix. Maintainer review is expected even though the solo-maintainer branch rule does not require a second approving account.
 
+Each platform package job smoke-tests the actual distribution artifact with an isolated profile and no GitHub credentials. Windows installs and removes the NSIS package, macOS mounts and copies the app from the DMG before launching and removing it, and Linux launches and removes the AppImage under Xvfb. These checks catch packaging and first-launch regressions; they do not replace release-candidate checks for signing warnings, upgrades, or real user data retention.
+
 Review Chromatic changes on the pull request before merging. `chromatic.config.json` limits automatic baseline acceptance to `main` so accepted visuals carry through the repository's squash-merge cycle; feature branches still require manual visual review.
 
 The repository temporarily holds TypeScript major updates in Dependabot because its current `typescript-eslint` parser does not support TypeScript 7. Remove the hold only after a compatible parser is selected and the complete CI matrix passes.

@@ -49,6 +49,16 @@ const GITHUB_APP_CONFIGURED =
 
 const MAX_SELECTED_REPOSITORIES = 25
 let mainWindow: BrowserWindow | null = null
+
+function packageSmokeLog(message: string): void {
+  if (process.env.MAINTAINER_DESK_PACKAGE_SMOKE === '1') {
+    const smokeDiagnosticsGlobal = globalThis as typeof globalThis & {
+      __maintainerDeskPackageSmokePhase?: string
+    }
+    smokeDiagnosticsGlobal.__maintainerDeskPackageSmokePhase = message
+    console.info(`[package-smoke] ${message}`)
+  }
+}
 let activeCredential: GitHubCredential | null = null
 let activeAccount: AppState['account'] = null
 let rememberedToken = false
@@ -217,10 +227,15 @@ function makeWindow(): void {
       : url.startsWith('file://')
     if (!sameRenderer) event.preventDefault()
   })
+  mainWindow.on('close', () => packageSmokeLog('Main window close requested.'))
+  mainWindow.webContents.on('render-process-gone', (_event, details) => {
+    packageSmokeLog(`Renderer process exited (${details.reason}).`)
+  })
 
   if (rendererUrl) void mainWindow.loadURL(rendererUrl)
   else void mainWindow.loadFile(join(__dirname, '../renderer/index.html'))
   mainWindow.on('closed', () => {
+    packageSmokeLog('Main window closed.')
     mainWindow = null
   })
 }
@@ -640,44 +655,58 @@ function registerIpc(): void {
   register('maintainer-desk:open-external', async (_event, url: string) => openGitHubUrl(url))
 }
 
-app.whenReady().then(async () => {
-  const storedSnapshot = await readSnapshot()
-  snapshot = storedSnapshot.snapshot
-  snapshotStorage = storedSnapshot.storageStatus
-  const savedCredential = await loadRememberedToken()
-  let credentialVerifiedByGitHub: GitHubCredential | null = null
-  const restoredSession = await restoreRememberedSession(savedCredential, async (serialized) => {
-    const credential = await refreshCredentialIfNeeded(decodeGitHubCredential(serialized))
-    credentialVerifiedByGitHub = credential
-    return verifyAuthenticatedAccount(createGitHubClient(accessTokenOf(credential)))
+app
+  .whenReady()
+  .then(async () => {
+    packageSmokeLog('Electron is ready; loading the local snapshot.')
+    const storedSnapshot = await readSnapshot()
+    snapshot = storedSnapshot.snapshot
+    snapshotStorage = storedSnapshot.storageStatus
+    packageSmokeLog(`Snapshot load finished (${storedSnapshot.storageStatus}).`)
+    packageSmokeLog('Loading the remembered credential.')
+    const savedCredential = await loadRememberedToken()
+    packageSmokeLog(`Remembered credential load finished (${savedCredential.status}).`)
+    let credentialVerifiedByGitHub: GitHubCredential | null = null
+    packageSmokeLog('Restoring any remembered session.')
+    const restoredSession = await restoreRememberedSession(savedCredential, async (serialized) => {
+      const credential = await refreshCredentialIfNeeded(decodeGitHubCredential(serialized))
+      credentialVerifiedByGitHub = credential
+      return verifyAuthenticatedAccount(createGitHubClient(accessTokenOf(credential)))
+    })
+    activeCredential = restoredSession.activeToken
+      ? (credentialVerifiedByGitHub ?? decodeGitHubCredential(restoredSession.activeToken))
+      : null
+    credentialRevision += 1
+    activeAccount = restoredSession.activeAccount
+    rememberedToken = restoredSession.rememberedToken
+    rememberedTokenIssue = restoredSession.rememberedTokenIssue
+    if (
+      restoredSession.activeToken &&
+      savedCredential.token &&
+      activeCredential &&
+      encodeGitHubCredential(activeCredential) !== savedCredential.token
+    ) {
+      await storeRememberedToken(encodeGitHubCredential(activeCredential)).catch(() => undefined)
+    }
+    packageSmokeLog('Registering IPC handlers and creating the main window.')
+    registerIpc()
+    makeWindow()
+    packageSmokeLog('Main window creation completed.')
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) makeWindow()
+    })
   })
-  activeCredential = restoredSession.activeToken
-    ? (credentialVerifiedByGitHub ?? decodeGitHubCredential(restoredSession.activeToken))
-    : null
-  credentialRevision += 1
-  activeAccount = restoredSession.activeAccount
-  rememberedToken = restoredSession.rememberedToken
-  rememberedTokenIssue = restoredSession.rememberedTokenIssue
-  if (
-    restoredSession.activeToken &&
-    savedCredential.token &&
-    activeCredential &&
-    encodeGitHubCredential(activeCredential) !== savedCredential.token
-  ) {
-    await storeRememberedToken(encodeGitHubCredential(activeCredential)).catch(() => undefined)
-  }
-  registerIpc()
-  makeWindow()
-  app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) makeWindow()
+  .catch((error: unknown) => {
+    console.error('Maintainer Desk startup failed.', error)
+    app.quit()
   })
-})
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit()
 })
 
 app.on('before-quit', () => {
+  packageSmokeLog('Application before-quit event received.')
   credentialRevision += 1
   activeRegistryLookup?.abort()
   activeRegistryLookup = null
@@ -685,3 +714,16 @@ app.on('before-quit', () => {
   pendingGitHubAppFlows.clear()
   activeCredential = null
 })
+
+if (process.env.MAINTAINER_DESK_PACKAGE_SMOKE === '1') {
+  app.on('will-quit', () => packageSmokeLog('Application will-quit event received.'))
+  app.on('quit', (_event, exitCode) => {
+    const activeResources = process.getActiveResourcesInfo().join(', ') || 'none'
+    packageSmokeLog(
+      `Application quit event received (${exitCode}); active resources: ${activeResources}.`,
+    )
+  })
+  process.on('exit', (exitCode) =>
+    packageSmokeLog(`Node process exit event received (${exitCode}).`),
+  )
+}
