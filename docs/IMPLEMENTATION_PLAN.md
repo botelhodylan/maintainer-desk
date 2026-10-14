@@ -10,7 +10,7 @@
 
 ## Phase 2 — Read-only GitHub dogfooding
 
-- Add a fine-grained, read-only connection path for selected repositories.
+- Add fine-grained token and optional GitHub App device-flow connections, both read-only and limited to selected repositories.
 - Store a token only for the current session by default. Add opt-in OS-backed persistence.
 - Read repository metadata, workflow/check results, Dependabot and code-scanning alerts, optional secret-scanning alerts, open issues, and issue comments. Keep secret-scanning values out of findings, logs, renderer state, and persisted snapshots.
 - Read GitHub code-scanning alerts where configured, and keep disabled or permission-limited results explicitly unavailable.

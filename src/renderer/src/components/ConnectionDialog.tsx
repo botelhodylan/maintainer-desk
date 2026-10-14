@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeft,
   Check,
@@ -11,9 +11,12 @@ import {
 } from 'lucide-react'
 import type { GitHubAccount, Repository } from '../../../core/types'
 import { useModalFocus } from '../hooks/useModalFocus'
+import GitHubAppDeviceFlow from './GitHubAppDeviceFlow'
 
 interface ConnectionDialogProps {
   canRemember: boolean
+  githubAppAuthAvailable: boolean
+  githubAppInstallUrl: string | null
   initialSelection: string[]
   onClose: () => void
   onConnected: (repositories: Repository[], account: GitHubAccount | null) => Promise<void>
@@ -21,11 +24,16 @@ interface ConnectionDialogProps {
 
 export default function ConnectionDialog({
   canRemember,
+  githubAppAuthAvailable,
+  githubAppInstallUrl,
   initialSelection,
   onClose,
   onConnected,
 }: ConnectionDialogProps) {
   const [step, setStep] = useState<'token' | 'repositories'>('token')
+  const [authMode, setAuthMode] = useState<'app' | 'token'>(
+    githubAppAuthAvailable ? 'app' : 'token',
+  )
   const [token, setToken] = useState('')
   const [rememberMe, setRememberMe] = useState(false)
   const [repositories, setRepositories] = useState<Repository[]>([])
@@ -34,8 +42,28 @@ export default function ConnectionDialog({
   const [search, setSearch] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [deviceAuthorization, setDeviceAuthorization] = useState<{
+    flowId: string
+    userCode: string
+    verificationUri: string
+    expiresAt: number
+  } | null>(null)
+  const [deviceNow, setDeviceNow] = useState(0)
+  const [deviceCodeCopied, setDeviceCodeCopied] = useState(false)
+  const deviceFlowId = useRef<string | null>(null)
+  const deviceFlowGeneration = useRef(0)
   const dialogRef = useRef<HTMLElement>(null)
   useModalFocus(dialogRef, onClose, !busy)
+
+  useEffect(() => {
+    if (!deviceAuthorization) return
+    const timer = window.setInterval(() => setDeviceNow(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [deviceAuthorization])
+
+  const deviceSecondsRemaining = deviceAuthorization
+    ? Math.max(0, Math.ceil((deviceAuthorization.expiresAt - deviceNow) / 1000))
+    : 0
 
   const filteredRepositories = useMemo(() => {
     const query = search.trim().toLowerCase()
@@ -67,6 +95,95 @@ export default function ConnectionDialog({
       setError('Could not reach the local connection handler. Restart the app and try again.')
     } finally {
       setBusy(false)
+    }
+  }
+
+  async function connectWithGitHubApp() {
+    const generation = ++deviceFlowGeneration.current
+    setError('')
+    setDeviceCodeCopied(false)
+    setBusy(true)
+    try {
+      const started = await window.maintainerDesk.startGitHubAppDeviceFlow()
+      if (generation !== deviceFlowGeneration.current) return
+      if (!started.ok) {
+        setError(started.error)
+        return
+      }
+      deviceFlowId.current = started.authorization.flowId
+      setDeviceNow(Date.now())
+      setDeviceAuthorization(started.authorization)
+
+      const result = await window.maintainerDesk.completeGitHubAppDeviceFlow({
+        flowId: started.authorization.flowId,
+        rememberMe,
+      })
+      if (generation !== deviceFlowGeneration.current) return
+      if (!result.ok) {
+        setError(result.error)
+        setDeviceAuthorization(null)
+        deviceFlowId.current = null
+        return
+      }
+      setRepositories(result.repositories)
+      setAccount(result.account)
+      setSelectedIds(
+        initialSelection.filter((id) =>
+          result.repositories.some((repository) => repository.id === id),
+        ),
+      )
+      setDeviceAuthorization(null)
+      deviceFlowId.current = null
+      setStep('repositories')
+    } catch {
+      if (generation === deviceFlowGeneration.current) {
+        setError('Could not reach GitHub authorization. Check your connection and try again.')
+        setDeviceAuthorization(null)
+        deviceFlowId.current = null
+      }
+    } finally {
+      if (generation === deviceFlowGeneration.current) setBusy(false)
+    }
+  }
+
+  async function cancelGitHubAppAuthorization() {
+    deviceFlowGeneration.current += 1
+    const currentFlowId = deviceFlowId.current
+    deviceFlowId.current = null
+    setDeviceAuthorization(null)
+    setBusy(false)
+    setError('')
+    if (currentFlowId) {
+      try {
+        await window.maintainerDesk.cancelGitHubAppDeviceFlow(currentFlowId)
+      } catch {
+        // The main process also cancels outstanding device flows when the window closes.
+      }
+    }
+  }
+
+  async function openGitHubDeviceLogin() {
+    if (!deviceAuthorization) return
+    const opened = await window.maintainerDesk.openExternal(deviceAuthorization.verificationUri)
+    if (!opened) setError('Could not open GitHub. Visit github.com/login/device in your browser.')
+  }
+
+  async function openGitHubAppInstallation() {
+    if (!githubAppInstallUrl) return
+    const opened = await window.maintainerDesk.openExternal(githubAppInstallUrl)
+    if (!opened)
+      setError(
+        'Could not open GitHub app settings. Open your GitHub app installation page in a browser.',
+      )
+  }
+
+  async function copyDeviceCode() {
+    if (!deviceAuthorization) return
+    try {
+      await navigator.clipboard.writeText(deviceAuthorization.userCode)
+      setDeviceCodeCopied(true)
+    } catch {
+      setError('Could not copy the code. Select it and copy it manually.')
     }
   }
 
@@ -133,106 +250,148 @@ export default function ConnectionDialog({
         </div>
 
         {step === 'token' ? (
-          <>
-            <p className="modal-intro">
-              Maintainer Desk connects directly to GitHub from this device. It has no hosted account
-              or repository upload service.
-            </p>
-            <div className="permission-box">
-              <div className="permission-box__icon">
-                <LockKeyhole size={17} />
-              </div>
-              <div>
-                <strong>Fine-grained personal access token</strong>
-                <p>
-                  Select only the repositories you want to inspect. Grant read-only access to
-                  Contents, Actions, Issues, Pull requests, Dependabot alerts, and Code scanning
-                  alerts. Metadata is included automatically. If GitHub’s token form offers Checks:
-                  read, grant it for check-run findings; if it does not, continue without it and
-                  Maintainer Desk will label check-run coverage unavailable. Do not widen access to
-                  work around it.
-                </p>
-                <p>
-                  Optional: Secret scanning alerts: read (repository administrator required). GitHub
-                  may not return alerts for public or unconfigured repositories. Its response can
-                  contain matched secret values; Maintainer Desk discards them before building
-                  findings and never shows or saves them.
-                </p>
-              </div>
-            </div>
-            <label className="field-label" htmlFor="github-token">
-              Personal access token
-            </label>
-            <input
-              id="github-token"
-              className="text-field token-field"
-              type="password"
-              autoComplete="off"
-              spellCheck={false}
-              value={token}
-              onChange={(event) => setToken(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter' && token.trim()) void connect()
+          authMode === 'app' && githubAppAuthAvailable ? (
+            <GitHubAppDeviceFlow
+              canRemember={canRemember}
+              installUrl={githubAppInstallUrl}
+              authorization={deviceAuthorization}
+              remainingSeconds={deviceSecondsRemaining}
+              busy={busy}
+              rememberMe={rememberMe}
+              error={error}
+              copied={deviceCodeCopied}
+              onRememberMeChange={setRememberMe}
+              onStart={() => void connectWithGitHubApp()}
+              onCancel={() => void cancelGitHubAppAuthorization()}
+              onOpenGitHub={() => void openGitHubDeviceLogin()}
+              onOpenInstallation={() => void openGitHubAppInstallation()}
+              onCopyCode={() => void copyDeviceCode()}
+              onUseToken={() => {
+                setError('')
+                setAuthMode('token')
               }}
-              placeholder="github_pat_…"
             />
-            <div className="field-help">
-              <span>Your token stays in the app process and is sent only to GitHub.</span>
-              <button
-                className="text-link"
-                type="button"
-                onClick={() =>
-                  void window.maintainerDesk.openExternal(
-                    'https://docs.github.com/en/rest/authentication/permissions-required-for-fine-grained-personal-access-tokens',
-                  )
-                }
-              >
-                Permission guide <ExternalLink size={12} />
-              </button>
-            </div>
-            <label className={`remember-control${canRemember ? '' : ' is-disabled'}`}>
-              <input
-                type="checkbox"
-                checked={rememberMe}
-                disabled={!canRemember}
-                onChange={(event) => setRememberMe(event.target.checked)}
-              />
-              <span className="remember-control__icon">
-                <ShieldCheck size={16} />
-              </span>
-              <span>
-                <strong>Remember me</strong>
-                <small>
-                  {canRemember
-                    ? 'Store the token with your operating system’s secure credential storage.'
-                    : 'Unavailable because secure credential storage could not be confirmed.'}
-                </small>
-              </span>
-            </label>
-            <p className="privacy-copy">
-              Findings stay on this computer. Matched secret values are never shown or saved. You
-              can disconnect and clear the local cache in Settings.
-            </p>
-            {error && (
-              <p className="form-error" role="alert">
-                {error}
+          ) : (
+            <>
+              <p className="modal-intro">
+                Maintainer Desk connects directly to GitHub from this device. It has no hosted
+                account or repository upload service.
               </p>
-            )}
-            <div className="modal-footer">
-              <button className="button button--quiet" type="button" onClick={onClose}>
-                Cancel
-              </button>
-              <button
-                className="button button--primary"
-                type="button"
-                disabled={busy || token.trim().length < 20}
-                onClick={() => void connect()}
-              >
-                {busy ? <span className="spinner" aria-hidden="true" /> : <LockKeyhole size={15} />}
-                {busy ? 'Connecting…' : 'Connect and list repositories'}
-              </button>
-            </div>
-          </>
+              {githubAppAuthAvailable && (
+                <div className="connection-method-note">
+                  <span>Prefer the GitHub authorization screen?</span>
+                  <button
+                    className="text-link"
+                    type="button"
+                    onClick={() => {
+                      setError('')
+                      setAuthMode('app')
+                    }}
+                  >
+                    Connect with GitHub App
+                  </button>
+                </div>
+              )}
+              <div className="permission-box">
+                <div className="permission-box__icon">
+                  <LockKeyhole size={17} />
+                </div>
+                <div>
+                  <strong>Fine-grained personal access token</strong>
+                  <p>
+                    Select only the repositories you want to inspect. Grant read-only access to
+                    Contents, Actions, Issues, Pull requests, Dependabot alerts, and Code scanning
+                    alerts. Metadata is included automatically. If GitHub’s token form offers
+                    Checks: read, grant it for check-run findings; if it does not, continue without
+                    it and Maintainer Desk will label check-run coverage unavailable. Do not widen
+                    access to work around it.
+                  </p>
+                  <p>
+                    Optional: Secret scanning alerts: read (repository administrator required).
+                    GitHub may not return alerts for public or unconfigured repositories. Its
+                    response can contain matched secret values; Maintainer Desk discards them before
+                    building findings and never shows or saves them.
+                  </p>
+                </div>
+              </div>
+              <label className="field-label" htmlFor="github-token">
+                Personal access token
+              </label>
+              <input
+                id="github-token"
+                className="text-field token-field"
+                type="password"
+                autoComplete="off"
+                spellCheck={false}
+                value={token}
+                onChange={(event) => setToken(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter' && token.trim()) void connect()
+                }}
+                placeholder="github_pat_…"
+              />
+              <div className="field-help">
+                <span>Your token stays in the app process and is sent only to GitHub.</span>
+                <button
+                  className="text-link"
+                  type="button"
+                  onClick={() =>
+                    void window.maintainerDesk.openExternal(
+                      'https://docs.github.com/en/rest/authentication/permissions-required-for-fine-grained-personal-access-tokens',
+                    )
+                  }
+                >
+                  Permission guide <ExternalLink size={12} />
+                </button>
+              </div>
+              <label className={`remember-control${canRemember ? '' : ' is-disabled'}`}>
+                <input
+                  type="checkbox"
+                  checked={rememberMe}
+                  disabled={!canRemember}
+                  onChange={(event) => setRememberMe(event.target.checked)}
+                />
+                <span className="remember-control__icon">
+                  <ShieldCheck size={16} />
+                </span>
+                <span>
+                  <strong>Remember me</strong>
+                  <small>
+                    {canRemember
+                      ? 'Store the token with your operating system’s secure credential storage.'
+                      : 'Unavailable because secure credential storage could not be confirmed.'}
+                  </small>
+                </span>
+              </label>
+              <p className="privacy-copy">
+                Findings stay on this computer. Matched secret values are never shown or saved. You
+                can disconnect and clear the local cache in Settings.
+              </p>
+              {error && (
+                <p className="form-error" role="alert">
+                  {error}
+                </p>
+              )}
+              <div className="modal-footer">
+                <button className="button button--quiet" type="button" onClick={onClose}>
+                  Cancel
+                </button>
+                <button
+                  className="button button--primary"
+                  type="button"
+                  disabled={busy || token.trim().length < 20}
+                  onClick={() => void connect()}
+                >
+                  {busy ? (
+                    <span className="spinner" aria-hidden="true" />
+                  ) : (
+                    <LockKeyhole size={15} />
+                  )}
+                  {busy ? 'Connecting…' : 'Connect and list repositories'}
+                </button>
+              </div>
+            </>
+          )
         ) : (
           <>
             <div className="repo-picker-toolbar">

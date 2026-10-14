@@ -97,6 +97,8 @@ export interface LocalSnapshot {
 export interface AppState {
   account: GitHubAccount | null
   connected: boolean
+  githubAppAuthAvailable: boolean
+  githubAppInstallUrl: string | null
   rememberedToken: boolean
   rememberedTokenIssue: RememberedTokenIssue | null
   canRemember: boolean
@@ -107,6 +109,16 @@ export interface AppState {
 export type ConnectResult =
   | { ok: true; account: GitHubAccount | null; repositories: Repository[] }
   | { ok: false; error: string }
+
+export interface GitHubAppDevicePrompt {
+  flowId: string
+  userCode: string
+  verificationUri: string
+  expiresAt: number
+}
+
+export type GitHubAppDeviceFlowStartResult =
+  { ok: true; authorization: GitHubAppDevicePrompt } | { ok: false; error: string }
 
 export interface ScanResult {
   ok: boolean
@@ -122,6 +134,12 @@ export type PullRequestResult =
 export interface MaintainerDeskApi {
   getState(): Promise<AppState>
   connect(input: { token: string; rememberMe: boolean }): Promise<ConnectResult>
+  startGitHubAppDeviceFlow(): Promise<GitHubAppDeviceFlowStartResult>
+  completeGitHubAppDeviceFlow(input: {
+    flowId: string
+    rememberMe: boolean
+  }): Promise<ConnectResult>
+  cancelGitHubAppDeviceFlow(flowId: string): Promise<void>
   selectRepositories(repositoryIds: string[]): Promise<void>
   setRegistryChecksEnabled(input: { enabled: boolean; confirmed: boolean }): Promise<boolean>
   scan(): Promise<ScanResult>

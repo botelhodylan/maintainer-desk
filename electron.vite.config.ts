@@ -2,8 +2,15 @@ import { resolve } from 'node:path'
 import { defineConfig, externalizeDepsPlugin } from 'electron-vite'
 import react from '@vitejs/plugin-react'
 
+const githubAppClientId = process.env.MAINTAINER_DESK_GITHUB_APP_CLIENT_ID ?? ''
+const githubAppSlug = process.env.MAINTAINER_DESK_GITHUB_APP_SLUG ?? ''
+
 export default defineConfig({
   main: {
+    define: {
+      'process.env.MAINTAINER_DESK_GITHUB_APP_CLIENT_ID': JSON.stringify(githubAppClientId),
+      'process.env.MAINTAINER_DESK_GITHUB_APP_SLUG': JSON.stringify(githubAppSlug),
+    },
     plugins: [externalizeDepsPlugin()],
   },
   preload: {

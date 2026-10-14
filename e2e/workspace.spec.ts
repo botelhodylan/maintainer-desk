@@ -1,6 +1,12 @@
 import { expect, test } from '@playwright/test'
 import AxeBuilder from '@axe-core/playwright'
-import type { AppState, Finding, Repository } from '../src/core/types'
+import type { AppState, ConnectResult, Finding, Repository } from '../src/core/types'
+
+declare global {
+  interface Window {
+    __completeGitHubAppAuthorization?: () => void
+  }
+}
 
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => {
@@ -58,6 +64,8 @@ test.beforeEach(async ({ page }) => {
     const state: AppState = {
       account: { login: 'maintainer', avatarUrl: '' },
       connected: false,
+      githubAppAuthAvailable: true,
+      githubAppInstallUrl: 'https://github.com/apps/maintainer-desk/installations/new',
       rememberedToken: false,
       rememberedTokenIssue: null,
       canRemember: true,
@@ -70,6 +78,19 @@ test.beforeEach(async ({ page }) => {
         registryChecksEnabled: false,
       },
     }
+    let completeDeviceAuthorization: ((result: ConnectResult) => void) | null = null
+    Object.assign(window, {
+      __completeGitHubAppAuthorization: () => {
+        state.connected = true
+        state.snapshot.repositories = [repository]
+        completeDeviceAuthorization?.({
+          ok: true,
+          account: state.account,
+          repositories: [repository],
+        })
+        completeDeviceAuthorization = null
+      },
+    })
     window.maintainerDesk = {
       getState: async () => structuredClone(state),
       connect: async () => {
@@ -77,6 +98,20 @@ test.beforeEach(async ({ page }) => {
         state.snapshot.repositories = [repository]
         return { ok: true, account: state.account, repositories: [repository] }
       },
+      startGitHubAppDeviceFlow: async () => ({
+        ok: true,
+        authorization: {
+          flowId: 'e2e-device-flow',
+          userCode: 'ABCD-EFGH',
+          verificationUri: 'https://github.com/login/device',
+          expiresAt: Date.now() + 15 * 60 * 1000,
+        },
+      }),
+      completeGitHubAppDeviceFlow: async () =>
+        new Promise((resolve) => {
+          completeDeviceAuthorization = resolve
+        }),
+      cancelGitHubAppDeviceFlow: async () => {},
       selectRepositories: async (ids: string[]) => {
         state.snapshot.selectedRepositoryIds = ids
       },
@@ -123,6 +158,7 @@ test('connects, selects one repository, scans, and inspects an evidence-backed f
   await page.goto('/')
   await expect(page.getByText('Sample workspace')).toBeVisible()
   await page.getByRole('button', { name: 'Connect GitHub', exact: true }).first().click()
+  await page.getByRole('button', { name: 'Use a fine-grained token instead' }).click()
   await page.getByLabel('Personal access token').fill(`github_pat_${'x'.repeat(35)}`)
   await page.getByRole('button', { name: 'Connect and list repositories' }).click()
   await expect(page.getByRole('dialog', { name: 'Choose repositories' })).toBeVisible()
@@ -150,6 +186,25 @@ test('connects, selects one repository, scans, and inspects an evidence-backed f
   await page.getByRole('button', { name: /Continue to pull request/ }).click()
   await expect(page.getByRole('dialog', { name: 'Open a pull request' })).toBeVisible()
   await expect(page.getByText(/separate one-time token/)).toBeVisible()
+})
+
+test('connects through the GitHub App device code without sending the token to the renderer', async ({
+  page,
+}) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Connect GitHub', exact: true }).first().click()
+
+  const dialog = page.getByRole('dialog', { name: 'Connect with read-only access' })
+  await expect(dialog.getByText('Read-only access to installed repositories')).toBeVisible()
+  await dialog.getByRole('button', { name: 'Connect with GitHub' }).click()
+  await expect(dialog.getByLabel('Device code ABCD-EFGH')).toBeVisible()
+  await expect(dialog.getByRole('status')).toContainText('Waiting for GitHub approval')
+  await expect(dialog.getByRole('button', { name: 'Open GitHub device login' })).toBeVisible()
+
+  await page.evaluate(() => window.__completeGitHubAppAuthorization?.())
+  await expect(page.getByRole('dialog', { name: 'Choose repositories' })).toBeVisible()
+  await expect(page.getByText('ghu_', { exact: false })).toHaveCount(0)
+  await expect(page.getByText('ghr_', { exact: false })).toHaveCount(0)
 })
 
 test('keeps public npm registry requests off until the setting is enabled', async ({ page }) => {

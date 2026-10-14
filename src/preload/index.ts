@@ -4,6 +4,12 @@ import type { MaintainerDeskApi } from '../core/types'
 const api: MaintainerDeskApi = {
   getState: () => ipcRenderer.invoke('maintainer-desk:get-state'),
   connect: (input) => ipcRenderer.invoke('maintainer-desk:connect', input),
+  startGitHubAppDeviceFlow: () =>
+    ipcRenderer.invoke('maintainer-desk:github-app-start-device-flow'),
+  completeGitHubAppDeviceFlow: (input) =>
+    ipcRenderer.invoke('maintainer-desk:github-app-complete-device-flow', input),
+  cancelGitHubAppDeviceFlow: (flowId) =>
+    ipcRenderer.invoke('maintainer-desk:github-app-cancel-device-flow', flowId),
   selectRepositories: (repositoryIds) =>
     ipcRenderer.invoke('maintainer-desk:select-repositories', repositoryIds),
   setRegistryChecksEnabled: (input) =>

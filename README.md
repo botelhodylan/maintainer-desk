@@ -41,7 +41,9 @@ You can browse the fictional sample repositories and findings without signing in
 
 ## Connect GitHub
 
-Create a fine-grained personal access token limited to the repositories you want to inspect. For scans, grant read access to:
+When a build includes Maintainer Desk's GitHub App configuration, you can connect through GitHub's device authorization screen. Install the app for only the repositories you want to inspect, then approve read-only access. The device flow is hosted by GitHub; Maintainer Desk has no OAuth server or callback service. See [GitHub App setup](docs/GITHUB_APP_SETUP.md). Builds without that public configuration keep the fine-grained token option.
+
+To connect with a fine-grained personal access token, limit it to the repositories you want to inspect. For scans, grant read access to:
 
 - Metadata
 - Contents
@@ -51,7 +53,7 @@ Create a fine-grained personal access token limited to the repositories you want
 - Dependabot alerts
 - Code scanning alerts
 
-Metadata is included automatically by GitHub. The [Checks API reference](https://docs.github.com/en/rest/checks/runs) documents fine-grained token access to check runs with **Checks: read**, but GitHub's [fine-grained PAT permission reference](https://docs.github.com/en/rest/authentication/permissions-required-for-fine-grained-personal-access-tokens) currently does not list a Checks permission. If GitHub does not offer **Checks: read** when you create your token, Maintainer Desk cannot read individual check runs and will label that coverage unavailable rather than clean; Actions workflow run findings remain available through **Actions: read**. Do not use a classic or broader token to work around the missing permission. GitHub App authentication can request **Checks: read**; see GitHub's [GitHub App permission reference](https://docs.github.com/en/rest/authentication/permissions-required-for-github-apps). Maintainer Desk keeps the token in the Electron main process for the current session and encrypts local snapshots with OS-backed secure storage. **Remember me** is optional; if secure storage is unavailable, new snapshots stay in memory instead of being written to disk.
+Metadata is included automatically by GitHub. The [Checks API reference](https://docs.github.com/en/rest/checks/runs) documents fine-grained token access to check runs with **Checks: read**, but GitHub's [fine-grained PAT permission reference](https://docs.github.com/en/rest/authentication/permissions-required-for-fine-grained-personal-access-tokens) currently does not list a Checks permission. If GitHub does not offer **Checks: read** when you create your token, Maintainer Desk cannot read individual check runs and will label that coverage unavailable rather than clean; Actions workflow run findings remain available through **Actions: read**. Do not use a classic or broader token to work around the missing permission. A configured GitHub App can request **Checks: read**. Maintainer Desk keeps credentials in the Electron main process for the current session and encrypts local snapshots with OS-backed secure storage. **Remember me** is optional; if secure storage is unavailable, new snapshots stay in memory instead of being written to disk.
 
 For secret-scanning coverage, optionally grant **Secret scanning alerts: read**. GitHub requires the token owner to be an administrator of the repository or its organization, and may not provide this alert endpoint for public repositories or repositories where secret scanning is disabled. Maintainer Desk labels unavailable coverage instead of reporting a clean result. The response may contain a matched secret value; Maintainer Desk discards it and never shows or saves it.
 
@@ -100,6 +102,7 @@ The package commands target the current platform. GitHub Actions checks packagin
 - [Product context](docs/PRODUCT_CONTEXT.md)
 - [Implementation plan](docs/IMPLEMENTATION_PLAN.md)
 - [Security and privacy](docs/SECURITY_AND_PRIVACY.md)
+- [GitHub App setup](docs/GITHUB_APP_SETUP.md)
 - [Troubleshooting](docs/TROUBLESHOOTING.md)
 - [1.0 release checklist](docs/V1_RELEASE_CHECKLIST.md)
 - [1.0 acceptance test plan](docs/V1_ACCEPTANCE_TEST_PLAN.md)

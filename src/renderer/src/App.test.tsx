@@ -7,6 +7,8 @@ import App from './App'
 const demoState: AppState = {
   account: null,
   connected: false,
+  githubAppAuthAvailable: false,
+  githubAppInstallUrl: null,
   rememberedToken: false,
   rememberedTokenIssue: null,
   canRemember: true,
@@ -23,6 +25,15 @@ const demoState: AppState = {
 const api: MaintainerDeskApi = {
   getState: vi.fn(async () => demoState),
   connect: vi.fn(async () => ({ ok: false as const, error: 'Invalid token' })),
+  startGitHubAppDeviceFlow: vi.fn(async () => ({
+    ok: false as const,
+    error: 'Unavailable in test',
+  })),
+  completeGitHubAppDeviceFlow: vi.fn(async () => ({
+    ok: false as const,
+    error: 'Unavailable in test',
+  })),
+  cancelGitHubAppDeviceFlow: vi.fn(async () => {}),
   selectRepositories: vi.fn(async () => {}),
   setRegistryChecksEnabled: vi.fn(async ({ enabled }) => enabled),
   scan: vi.fn(async () => ({

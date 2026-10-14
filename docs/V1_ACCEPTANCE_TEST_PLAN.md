@@ -8,7 +8,7 @@ For each test, record the app version, commit SHA, date, operating system and ve
 
 ## GitHub access and scan evidence
 
-Use a fine-grained personal access token restricted to the sandbox repository and the read permissions listed in the [setup guide](../README.md#connect-github). If the PAT permission form offers Checks: read, grant it and verify private check-run findings; otherwise verify Actions workflow findings still work and individual check-run coverage is labeled unavailable. Do not substitute broader access. When GitHub App authentication is available, separately verify check-run findings with its read-only Checks permission.
+Use a fine-grained personal access token restricted to the sandbox repository and the read permissions listed in the [setup guide](../README.md#connect-github). If the PAT permission form offers Checks: read, grant it and verify private check-run findings; otherwise verify Actions workflow findings still work and individual check-run coverage is labeled unavailable. Do not substitute broader access. Configure the GitHub App using the [App setup guide](GITHUB_APP_SETUP.md), then separately verify its device flow, installed-repository selection, and check-run findings with read-only Checks permission.
 Secret-scanning alert reads also require the token owner to be an administrator of the repository or its organization. Use only a non-functional synthetic credential in the disposable sandbox; never seed a working secret.
 
 1. Connect with access to one sandbox repository and confirm the picker does not offer repositories outside the token's selection.
@@ -17,6 +17,7 @@ Secret-scanning alert reads also require the token owner to be an administrator 
 4. Repeat with one required read permission removed. Confirm affected coverage is labeled unavailable or incomplete, never healthy; restore the permission and rescan.
 5. Disable code scanning on a fixture repository, then scan it. Confirm the UI explains that code-scanning evidence is unavailable rather than reporting a clean result.
 6. Inspect the local snapshot after scanning. Confirm it contains derived findings but not issue/comment bodies, matched secret values, or a copy of repository source files.
+7. Disconnect and repeat the connection with the GitHub App device flow. Confirm the one-time code expires, cancellation stops polling, the token is not exposed to renderer state, and check-run evidence is available only for installed repositories.
 
 ## Optional npm registry checks
 
@@ -93,6 +94,7 @@ Give every gate the stable ID shown below. Link each passed result to an immutab
 | Gate ID             | Gate                                          | Result  | Evidence                                                                                                                                                               |
 | ------------------- | --------------------------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | CHROMATIC           | Chromatic run and visual review               | Pass    | [Main run 38485287178; Build 8 passed with 23 stories across 4 components, 0 visual changes](https://github.com/botelhodylan/maintainer-desk/actions/runs/38485287178) |
+| GITHUB_APP_AUTH     | GitHub App device flow and read-only checks   | Pending |                                                                                                                                                                        |
 | PRIVATE_SCAN        | Private-repository permissions and scan       | Pending |                                                                                                                                                                        |
 | PARTIAL_PERMISSIONS | Partial permission and unavailable coverage   | Pending |                                                                                                                                                                        |
 | PR_CREATION         | Optional pull-request creation                | Pending |                                                                                                                                                                        |
