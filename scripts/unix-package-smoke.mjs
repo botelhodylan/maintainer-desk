@@ -57,6 +57,18 @@ function withTimeout(promise, timeoutMs, operation) {
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer))
 }
 
+async function closeApp(app) {
+  const childProcess = app.process()
+  try {
+    await withTimeout(app.close(), 15_000, 'Closing the packaged app')
+  } catch (error) {
+    if (childProcess.exitCode === null && childProcess.signalCode === null) {
+      childProcess.kill('SIGKILL')
+    }
+    throw error
+  }
+}
+
 async function launchAndVerify(executablePath, environment, profileDirectory) {
   console.log(`Launching ${productName} in an isolated profile.`)
   const app = await electron.launch({
@@ -86,7 +98,8 @@ async function launchAndVerify(executablePath, environment, profileDirectory) {
     )
     return userDataPath
   } finally {
-    await app.close()
+    console.log('Closing the packaged app.')
+    await closeApp(app)
   }
 }
 
