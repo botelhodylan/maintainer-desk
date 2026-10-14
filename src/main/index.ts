@@ -52,6 +52,10 @@ let mainWindow: BrowserWindow | null = null
 
 function packageSmokeLog(message: string): void {
   if (process.env.MAINTAINER_DESK_PACKAGE_SMOKE === '1') {
+    const smokeDiagnosticsGlobal = globalThis as typeof globalThis & {
+      __maintainerDeskPackageSmokePhase?: string
+    }
+    smokeDiagnosticsGlobal.__maintainerDeskPackageSmokePhase = message
     console.info(`[package-smoke] ${message}`)
   }
 }

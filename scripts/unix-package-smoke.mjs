@@ -88,6 +88,8 @@ async function launchAndVerify(executablePath, environment, profileDirectory) {
     console.log(`[packaged app exit] code=${code ?? 'null'} signal=${signal ?? 'none'}`)
   })
 
+  let verificationError = null
+  let userDataPath
   try {
     console.log('Inspecting the packaged app main process.')
     const mainProcessState = await withTimeout(
@@ -95,6 +97,7 @@ async function launchAndVerify(executablePath, environment, profileDirectory) {
         ready: electronApp.isReady(),
         packaged: electronApp.isPackaged,
         smokeDiagnosticsEnabled: process.env.MAINTAINER_DESK_PACKAGE_SMOKE === '1',
+        startupPhase: globalThis.__maintainerDeskPackageSmokePhase ?? null,
       })),
       10_000,
       'Inspecting the packaged app main process',
@@ -114,14 +117,22 @@ async function launchAndVerify(executablePath, environment, profileDirectory) {
       'A fresh install must not show repositories from another profile.',
     )
 
-    const userDataPath = await app.evaluate(({ app: electronApp }) =>
-      electronApp.getPath('userData'),
-    )
-    return userDataPath
+    userDataPath = await app.evaluate(({ app: electronApp }) => electronApp.getPath('userData'))
+  } catch (error) {
+    verificationError = error
   } finally {
     console.log('Closing the packaged app.')
-    await closeApp(app)
+    try {
+      await closeApp(app)
+    } catch (error) {
+      const cleanupMessage = error instanceof Error ? error.message : String(error)
+      console.error(`Packaged app cleanup failed: ${cleanupMessage}`)
+      verificationError ??= error
+    }
   }
+
+  if (verificationError) throw verificationError
+  return userDataPath
 }
 
 assert.ok(['darwin', 'linux'].includes(process.platform), 'Run this smoke test on macOS or Linux.')
