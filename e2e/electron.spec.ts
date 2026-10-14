@@ -45,6 +45,7 @@ test('desktop shell loads the sandboxed preload bridge and runs the opt-in OS se
           if (!usable) {
             return {
               platform: process.platform,
+              backend,
               usable,
               roundTrip: false,
               plaintextInCiphertext: false,
@@ -56,6 +57,7 @@ test('desktop shell loads the sandboxed preload bridge and runs the opt-in OS se
           const decrypted = await safeStorage.decryptStringAsync(ciphertext)
           return {
             platform: process.platform,
+            backend,
             usable,
             roundTrip: decrypted.result === plaintext,
             plaintextInCiphertext: ciphertext.includes(Buffer.from(plaintext, 'utf8')),
@@ -64,6 +66,9 @@ test('desktop shell loads the sandboxed preload bridge and runs the opt-in OS se
         }, probePlaintext)
 
         expect(storage.platform).toBe(process.platform)
+        console.log(
+          `Secure-storage provider probe: ${storage.platform}; ${storage.usable ? 'available' : 'session-only'}; backend=${storage.backend ?? 'platform-default'}`,
+        )
         expect(diagnostics.state.snapshotStorage).toBe(storage.usable ? 'secure' : 'session-only')
         if (storage.platform === 'win32') expect(storage.usable).toBe(true)
         if (storage.usable) {

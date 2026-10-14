@@ -111,3 +111,13 @@ jobs:
       - name: Smoke-test the installed Windows app
         if: matrix.platform == 'Windows'
         run: node scripts/windows-installer-smoke.mjs
+
+      - name: Probe the native secure-storage provider
+        if: ${{ matrix.platform != 'Linux' }}
+        env:
+          MAINTAINER_DESK_VERIFY_SECURE_STORAGE: '1'
+          GITHUB_TOKEN: ''
+          GH_TOKEN: ''
+          MAINTAINER_DESK_GITHUB_APP_CLIENT_ID: ''
+          MAINTAINER_DESK_GITHUB_APP_SLUG: ''
+        run: pnpm exec playwright test e2e/electron.spec.ts --grep "OS secure storage"
