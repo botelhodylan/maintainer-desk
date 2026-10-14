@@ -67,17 +67,21 @@ Download the release-candidate installers from the draft GitHub Release or tagge
 | macOS    | Mount the DMG, install the app, record the exact Gatekeeper warning, launch, then quit with Cmd+Q and confirm the process exits.      | Replace the installed app with a newer release-candidate build; confirm it launches and expected local data is readable. | Remove the app, then record whether app data and Keychain credentials remain. Reinstall and use Clear local data to verify deletion.     |
 | Linux    | Mark the AppImage executable, launch it, confirm it quits fully, and test supported and unavailable secure-storage states.            | Replace the AppImage with a newer release-candidate build; confirm it launches and expected local data is readable.      | Remove the AppImage, then record whether app data and keyring credentials remain. Reinstall and use Clear local data to verify deletion. |
 
-On Windows, `scripts/windows-installer-smoke.mjs` accepts a specific release-candidate installer without copying it into the checkout's `release/` directory. Check out the matching tagged source (so its `package.json` version matches the installer filename), then run:
+On Windows, `scripts/windows-installer-smoke.mjs` accepts a specific release-candidate installer without copying it into the checkout's `release/` directory. Check out the matching tagged source (so its `package.json` version matches the installer filename), create a next-patch replacement package in an isolated temporary directory, then run:
 
 ```powershell
+$env:RUNNER_TEMP = Join-Path $env:TEMP 'maintainer-desk-upgrade-smoke-run'
+New-Item -ItemType Directory -Path $env:RUNNER_TEMP -Force | Out-Null
+pnpm exec node scripts/build-upgrade-smoke-package.mjs Windows
 $env:MAINTAINER_DESK_WINDOWS_INSTALLER_PATH = 'C:\path\to\Maintainer Desk Setup 1.0.0-rc.1.exe'
 pnpm exec node scripts/windows-installer-smoke.mjs
 Remove-Item Env:MAINTAINER_DESK_WINDOWS_INSTALLER_PATH
+Remove-Item Env:RUNNER_TEMP
 ```
 
-The smoke rejects a filename whose version does not match `package.json`; it uses a temporary install path and isolated profile and refuses to overwrite an existing current-user installation.
+The replacement builder writes only under `$env:RUNNER_TEMP`. The smoke rejects a base filename whose version does not match `package.json`; it uses a temporary install path and isolated profile, refuses to overwrite an existing current-user installation, verifies an encrypted synthetic offline snapshot survives the replacement, and confirms uninstall preserves that snapshot outside the app install directory. It does not use a GitHub credential or real repository data.
 
-Recorded partial evidence: [Windows installer smoke](acceptance-evidence/windows-installer-smoke.md). The package matrix also smoke-tests the macOS app copied from its DMG and the Linux AppImage. Each CI smoke uses a temporary profile, confirms the packaged app starts disconnected with no saved GitHub token, removes the installed app copy, and checks that app data is separate from the package. These checks do not cover release-candidate checksums, operating-system warnings, upgrades, sandbox connections, or real app-data and credential retention. Keep the `WINDOWS_INSTALL`, `MACOS_INSTALL`, and `LINUX_INSTALL` gates Pending until the platform steps above are completed.
+Recorded partial evidence: [Windows installer install/upgrade smoke](acceptance-evidence/windows-installer-smoke.md). The package matrix builds a next-patch replacement package and tests NSIS install/upgrade/uninstall on Windows, app-bundle replacement on macOS, and AppImage replacement on Linux. These disconnected CI smokes use synthetic data and isolated profiles; they verify encrypted snapshot retention when the app's bounded secure-storage check reports availability, and otherwise test replacement without persisting a snapshot. They do not replace release-candidate checksum checks, operating-system warning observations, sandbox connections, or real user-data and credential-retention checks. Keep the `WINDOWS_INSTALL`, `MACOS_INSTALL`, and `LINUX_INSTALL` gates Pending until the platform steps above are completed.
 
 The macOS package smoke verifies Electron's `before-quit`, window-close, `will-quit`, `quit(0)`, and Node `exit(0)` events. If the host keeps the native process alive after those events, the harness force-stops only its isolated smoke process after a short timeout. This is not evidence that an installed app exits cleanly on a user's Mac; keep `MACOS_INSTALL` Pending until that is confirmed on target hardware.
 

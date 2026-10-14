@@ -8,19 +8,30 @@ import {
   mkdirSync,
   readFileSync,
   readdirSync,
+  renameSync,
   realpathSync,
   rmSync,
   statSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { _electron as electron, expect } from '@playwright/test'
+import {
+  getUpgradeSmokeOutputDirectory,
+  nextUpgradeVersion,
+} from './build-upgrade-smoke-package.mjs'
+import {
+  assertUpgradeSmokeSnapshotRestored,
+  persistEncryptedUpgradeSmokeSnapshot,
+} from './package-upgrade-fixture.mjs'
 
 const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const packageJson = JSON.parse(readFileSync(join(projectRoot, 'package.json'), 'utf8'))
 const productName = packageJson.build.productName
+const upgradeVersion = nextUpgradeVersion(packageJson.version)
 const releaseDirectory = join(projectRoot, 'release')
+const upgradeOutputDirectory = getUpgradeSmokeOutputDirectory()
 
 function run(command, args, timeout = 120_000) {
   const result = spawnSync(command, args, {
@@ -89,7 +100,12 @@ async function closeApp(app, shutdownDiagnostics) {
   }
 }
 
-async function launchAndVerify(executablePath, environment, profileDirectory) {
+async function launchAndVerify(
+  executablePath,
+  environment,
+  profileDirectory,
+  { expectedVersion, expectedSnapshot, seedSnapshot = false },
+) {
   console.log(`Launching ${productName} in an isolated profile.`)
   const app = await electron.launch({
     executablePath,
@@ -121,6 +137,7 @@ async function launchAndVerify(executablePath, environment, profileDirectory) {
 
   let verificationError = null
   let userDataPath
+  let snapshotPersisted = false
   try {
     console.log('Inspecting the packaged app main process.')
     const mainProcessState = await withTimeout(
@@ -136,19 +153,26 @@ async function launchAndVerify(executablePath, environment, profileDirectory) {
     console.log(`[package smoke] Main process: ${JSON.stringify(mainProcessState)}`)
     console.log('Waiting for the packaged app window.')
     const page = await app.firstWindow({ timeout: 45_000 })
-    console.log('Verifying the first-run screen and disconnected state.')
-    await expect(page.getByText('Sample workspace')).toBeVisible({ timeout: 30_000 })
+    console.log('Verifying the app screen and disconnected state.')
+    await expect(page.getByRole('button', { name: 'Help and privacy settings' })).toBeVisible({
+      timeout: 30_000,
+    })
     assert.equal(await page.title(), productName)
 
     const state = await page.evaluate('(async () => globalThis.maintainerDesk.getState())()')
-    assert.equal(state.connected, false, 'A fresh install must not be connected to GitHub.')
-    assert.deepEqual(
-      state.snapshot.repositories,
-      [],
-      'A fresh install must not show repositories from another profile.',
-    )
+    const appVersion = await app.evaluate(({ app: electronApp }) => electronApp.getVersion())
+    assert.equal(appVersion, expectedVersion, 'Unexpected installed application version.')
+    assert.equal(state.connected, false, 'The package smoke must remain disconnected from GitHub.')
+    assertUpgradeSmokeSnapshotRestored(state, expectedSnapshot)
 
     userDataPath = await app.evaluate(({ app: electronApp }) => electronApp.getPath('userData'))
+    if (seedSnapshot) {
+      snapshotPersisted = await persistEncryptedUpgradeSmokeSnapshot(
+        app,
+        userDataPath,
+        state.canRemember,
+      )
+    }
   } catch (error) {
     verificationError = error
   } finally {
@@ -163,20 +187,37 @@ async function launchAndVerify(executablePath, environment, profileDirectory) {
   }
 
   if (verificationError) throw verificationError
-  return userDataPath
+  return { userDataPath, snapshotPersisted }
 }
 
 assert.ok(['darwin', 'linux'].includes(process.platform), 'Run this smoke test on macOS or Linux.')
 assert.ok(existsSync(releaseDirectory), `Package output directory not found: ${releaseDirectory}`)
 
 const expectedExtension = process.platform === 'darwin' ? '.dmg' : '.AppImage'
-const packageFiles = readdirSync(releaseDirectory)
-  .filter((file) => file.toLowerCase().endsWith(expectedExtension.toLowerCase()))
-  .map((file) => join(releaseDirectory, file))
+function packageFilesIn(directory, version) {
+  return readdirSync(directory)
+    .filter(
+      (file) =>
+        file.toLowerCase().endsWith(expectedExtension.toLowerCase()) && file.includes(version),
+    )
+    .map((file) => join(directory, file))
+}
+
+const packageFiles = packageFilesIn(releaseDirectory, packageJson.version)
 assert.equal(
   packageFiles.length,
   1,
-  `Expected one ${expectedExtension} package in ${releaseDirectory}.`,
+  `Expected one ${expectedExtension} package for ${packageJson.version} in ${releaseDirectory}.`,
+)
+assert.ok(
+  existsSync(upgradeOutputDirectory),
+  `Upgrade package output directory not found: ${upgradeOutputDirectory}`,
+)
+const upgradePackageFiles = packageFilesIn(upgradeOutputDirectory, upgradeVersion)
+assert.equal(
+  upgradePackageFiles.length,
+  1,
+  `Expected one ${expectedExtension} upgrade package for ${upgradeVersion} in ${upgradeOutputDirectory}.`,
 )
 
 const temporaryDirectory = resolve(tmpdir())
@@ -212,21 +253,22 @@ delete appEnvironment.NODE_OPTIONS
 delete appEnvironment.ELECTRON_RUN_AS_NODE
 appEnvironment.MAINTAINER_DESK_PACKAGE_SMOKE = '1'
 
-let mountedDmg = false
-let mountPoint = null
+const mountedDmgPoints = new Set()
+let installedExecutable
+let installedBundle
+let installedImage
+let smokePassed = false
 
 try {
-  let installedExecutable
-
   if (process.platform === 'darwin') {
-    mountPoint = join(testRoot, 'mounted-dmg')
+    const mountPoint = join(testRoot, 'mounted-dmg')
     mkdirSync(mountPoint)
     console.log('Mounting the macOS disk image read-only.')
     run('hdiutil', ['attach', '-readonly', '-nobrowse', '-mountpoint', mountPoint, packageFiles[0]])
-    mountedDmg = true
+    mountedDmgPoints.add(mountPoint)
 
     const sourceBundle = join(mountPoint, `${productName}.app`)
-    const installedBundle = join(installDirectory, `${productName}.app`)
+    installedBundle = join(installDirectory, `${productName}.app`)
     assert.ok(existsSync(sourceBundle), `Disk image does not contain ${productName}.app.`)
     console.log('Copying the app bundle from the disk image.')
     run('ditto', [sourceBundle, installedBundle], 180_000)
@@ -240,15 +282,28 @@ try {
     ]).stdout.trim()
     installedExecutable = join(installedBundle, 'Contents', 'MacOS', executableName)
     assert.ok(existsSync(installedExecutable), 'Copied app bundle is missing its executable.')
+    run('hdiutil', ['detach', mountPoint, '-quiet'])
+    mountedDmgPoints.delete(mountPoint)
   } else {
-    const installedImage = join(installDirectory, packageFiles[0].split(/[\\/]/).at(-1))
+    installedImage = join(installDirectory, packageFiles[0].split(/[\\/]/).at(-1))
     console.log('Copying the AppImage into a temporary install directory.')
     copyFileSync(packageFiles[0], installedImage)
     chmodSync(installedImage, statSync(installedImage).mode | 0o111)
     installedExecutable = installedImage
   }
 
-  const userDataPath = await launchAndVerify(installedExecutable, appEnvironment, profileDirectory)
+  const initialLaunch = await launchAndVerify(
+    installedExecutable,
+    appEnvironment,
+    profileDirectory,
+    {
+      expectedVersion: packageJson.version,
+      expectedSnapshot: false,
+      seedSnapshot: true,
+    },
+  )
+  const userDataPath = initialLaunch.userDataPath
+  const snapshotPersisted = initialLaunch.snapshotPersisted
   const canonicalTestRoot = realpathSync(testRoot)
   const canonicalUserDataPath = realpathSync(userDataPath)
   assert.ok(
@@ -261,20 +316,100 @@ try {
     'Fresh installation unexpectedly persisted a GitHub token.',
   )
 
+  console.log(`Replacing version ${packageJson.version} with ${upgradeVersion}.`)
+  if (process.platform === 'darwin') {
+    const mountPoint = join(testRoot, 'mounted-upgrade-dmg')
+    mkdirSync(mountPoint)
+    run('hdiutil', [
+      'attach',
+      '-readonly',
+      '-nobrowse',
+      '-mountpoint',
+      mountPoint,
+      upgradePackageFiles[0],
+    ])
+    mountedDmgPoints.add(mountPoint)
+
+    const sourceBundle = join(mountPoint, `${productName}.app`)
+    const stagedBundle = join(installDirectory, `${productName}.upgrade.app`)
+    assert.ok(existsSync(sourceBundle), `Upgrade disk image does not contain ${productName}.app.`)
+    run('ditto', [sourceBundle, stagedBundle], 180_000)
+    assert.ok(
+      isWithin(canonicalTestRoot, realpathSync(installedBundle)),
+      'Refusing to replace an app bundle outside the isolated smoke directory.',
+    )
+    rmSync(installedBundle, { recursive: true, force: true })
+    renameSync(stagedBundle, installedBundle)
+
+    const infoPlist = join(installedBundle, 'Contents', 'Info.plist')
+    const executableName = run('plutil', [
+      '-extract',
+      'CFBundleExecutable',
+      'raw',
+      infoPlist,
+    ]).stdout.trim()
+    installedExecutable = join(installedBundle, 'Contents', 'MacOS', executableName)
+    assert.ok(existsSync(installedExecutable), 'Replaced app bundle is missing its executable.')
+    run('hdiutil', ['detach', mountPoint, '-quiet'])
+    mountedDmgPoints.delete(mountPoint)
+  } else {
+    const stagedImage = join(installDirectory, `${productName}-upgrade.AppImage`)
+    copyFileSync(upgradePackageFiles[0], stagedImage)
+    chmodSync(stagedImage, statSync(stagedImage).mode | 0o111)
+    renameSync(stagedImage, installedImage)
+    assert.ok(
+      existsSync(installedImage),
+      'AppImage replacement did not create the installed image.',
+    )
+  }
+
+  await launchAndVerify(installedExecutable, appEnvironment, profileDirectory, {
+    expectedVersion: upgradeVersion,
+    expectedSnapshot: snapshotPersisted,
+  })
+  assert.equal(
+    existsSync(join(userDataPath, 'github-token.enc')),
+    false,
+    'Disconnected upgrade unexpectedly persisted a GitHub token.',
+  )
+  if (snapshotPersisted) {
+    assert.ok(
+      existsSync(join(userDataPath, 'snapshot.json')),
+      'Replacement unexpectedly removed the encrypted offline snapshot.',
+    )
+  }
+
   console.log('Removing the temporary installed app copy and checking profile retention.')
   rmSync(installDirectory, { recursive: true, force: true })
   assert.equal(existsSync(installDirectory), false, 'Could not remove the installed app copy.')
   assert.ok(existsSync(userDataPath), 'Removing the app unexpectedly removed its user data.')
+  if (snapshotPersisted) {
+    assert.ok(
+      existsSync(join(userDataPath, 'snapshot.json')),
+      'Removal unexpectedly deleted the encrypted offline snapshot.',
+    )
+  }
 
+  smokePassed = true
   console.log(
-    `${process.platform} package smoke passed: ${packageJson.version}; installed package launched disconnected and was removed; GitHub disconnected.`,
+    `${process.platform} package replacement smoke passed: ${packageJson.version} to ${upgradeVersion}; encrypted snapshot ${snapshotPersisted ? 'preserved' : 'unavailable in this isolated environment'}; GitHub disconnected.`,
   )
 } finally {
-  if (mountedDmg && mountPoint) {
+  for (const mountPoint of mountedDmgPoints) {
     console.log('Detaching the macOS disk image.')
     run('hdiutil', ['detach', mountPoint, '-quiet'])
   }
 
   assert.ok(isWithin(temporaryDirectory, testRoot), 'Refusing cleanup outside the OS temp folder.')
   rmSync(testRoot, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 })
+  if (smokePassed) {
+    const allowedTempRoot = resolve(process.env.RUNNER_TEMP ?? tmpdir())
+    const resolvedUpgradeOutput = realpathSync(upgradeOutputDirectory)
+    assert.ok(
+      isWithin(allowedTempRoot, resolvedUpgradeOutput) &&
+        basename(resolvedUpgradeOutput) === 'maintainer-desk-upgrade-smoke',
+      `Refusing cleanup outside the upgrade smoke temp directory: ${resolvedUpgradeOutput}`,
+    )
+    rmSync(resolvedUpgradeOutput, { recursive: true, force: true })
+  }
 }
