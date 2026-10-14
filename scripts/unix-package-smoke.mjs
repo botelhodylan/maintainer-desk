@@ -89,6 +89,17 @@ async function launchAndVerify(executablePath, environment, profileDirectory) {
   })
 
   try {
+    console.log('Inspecting the packaged app main process.')
+    const mainProcessState = await withTimeout(
+      app.evaluate(({ app: electronApp }) => ({
+        ready: electronApp.isReady(),
+        packaged: electronApp.isPackaged,
+        smokeDiagnosticsEnabled: process.env.MAINTAINER_DESK_PACKAGE_SMOKE === '1',
+      })),
+      10_000,
+      'Inspecting the packaged app main process',
+    )
+    console.log(`[package smoke] Main process: ${JSON.stringify(mainProcessState)}`)
     console.log('Waiting for the packaged app window.')
     const page = await app.firstWindow({ timeout: 45_000 })
     console.log('Verifying the first-run screen and disconnected state.')
