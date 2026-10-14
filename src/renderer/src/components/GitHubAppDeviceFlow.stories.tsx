@@ -29,6 +29,10 @@ type Story = StoryObj<typeof meta>
 
 export const ReadyToConnect: Story = {}
 
+export const RememberMeEnabled: Story = {
+  args: { rememberMe: true },
+}
+
 export const WaitingForApproval: Story = {
   args: {
     authorization: {
@@ -42,7 +46,7 @@ export const WaitingForApproval: Story = {
   },
 }
 
-export const RememberedAndCopied: Story = {
+export const CodeCopied: Story = {
   args: {
     authorization: {
       flowId: 'storybook-device-flow',

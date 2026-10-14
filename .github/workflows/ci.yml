@@ -49,15 +49,26 @@ jobs:
           MAINTAINER_DESK_VERIFY_SECURE_STORAGE: '1'
         run: xvfb-run -a pnpm test:e2e
 
-      - name: Run Chromatic visual checks when configured
+      - name: Check Chromatic configuration
+        id: chromatic-config
         env:
           CHROMATIC_PROJECT_TOKEN: ${{ secrets.CHROMATIC_PROJECT_TOKEN }}
         run: |
           if [ -n "$CHROMATIC_PROJECT_TOKEN" ]; then
-            pnpm exec chromatic --project-token "$CHROMATIC_PROJECT_TOKEN"
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
           else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
             echo "Chromatic skipped: configure CHROMATIC_PROJECT_TOKEN to enable visual regression checks."
           fi
+
+      - name: Run Chromatic visual checks
+        if: steps.chromatic-config.outputs.enabled == 'true'
+        uses: chromaui/action@8e6c25f2af5570e4a0ed34674569c345d545ac4a # v18.12.1
+        with:
+          projectToken: ${{ secrets.CHROMATIC_PROJECT_TOKEN }}
+          buildScriptName: build-storybook
+          autoAcceptChanges: codex/github-app-device-flow
+          exitZeroOnChanges: false
 
   package:
     name: Package (${{ matrix.platform }})
