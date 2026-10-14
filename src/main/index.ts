@@ -715,11 +715,15 @@ app.on('before-quit', () => {
   activeCredential = null
 })
 
-app.on('will-quit', () => packageSmokeLog('Application will-quit event received.'))
-app.on('quit', (_event, exitCode) => {
-  const activeResources = process.getActiveResourcesInfo().join(', ') || 'none'
-  packageSmokeLog(
-    `Application quit event received (${exitCode}); active resources: ${activeResources}.`,
+if (process.env.MAINTAINER_DESK_PACKAGE_SMOKE === '1') {
+  app.on('will-quit', () => packageSmokeLog('Application will-quit event received.'))
+  app.on('quit', (_event, exitCode) => {
+    const activeResources = process.getActiveResourcesInfo().join(', ') || 'none'
+    packageSmokeLog(
+      `Application quit event received (${exitCode}); active resources: ${activeResources}.`,
+    )
+  })
+  process.on('exit', (exitCode) =>
+    packageSmokeLog(`Node process exit event received (${exitCode}).`),
   )
-})
-process.on('exit', (exitCode) => packageSmokeLog(`Node process exit event received (${exitCode}).`))
+}
