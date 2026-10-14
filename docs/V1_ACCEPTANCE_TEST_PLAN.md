@@ -91,20 +91,17 @@ Fix safety, privacy, or misleading-finding problems before stable release. Add o
 
 Give every gate the stable ID shown below. Link each passed result to an immutable CI run or a redacted evidence note committed under `docs/acceptance-evidence/`. Keep a gate open if the test was skipped, run only with mocks, or produced ambiguous evidence. Never commit raw screenshots, logs, repository names, issue titles, or source from private-repository tests; keep those raw materials local and link only the sanitized result.
 
-| Gate ID             | Gate                                          | Result  | Evidence                                                                                               |
-| ------------------- | --------------------------------------------- | ------- | ------------------------------------------------------------------------------------------------------ |
-| CHROMATIC           | Chromatic run and visual review               | Pass    | [PR run 38494882778][chromatic-pr]; [merged-main run 38495334262][chromatic-main]                      |
-| GITHUB_APP_AUTH     | GitHub App device flow and read-only checks   | Pending |                                                                                                        |
-| PRIVATE_SCAN        | Private-repository permissions and scan       | Pending |                                                                                                        |
-| PARTIAL_PERMISSIONS | Partial permission and unavailable coverage   | Pending |                                                                                                        |
-| PR_CREATION         | Optional pull-request creation                | Pending |                                                                                                        |
-| REMEMBER_ME         | Remember me and secure-store failure          | Pending | [Partial Windows secure-storage provider probe](./acceptance-evidence/windows-secure-storage-probe.md) |
-| WINDOWS_INSTALL     | Windows install, upgrade, launch, and removal | Pending |                                                                                                        |
-| MACOS_INSTALL       | macOS install, upgrade, launch, and removal   | Pending |                                                                                                        |
-| LINUX_INSTALL       | Linux install, upgrade, launch, and removal   | Pending |                                                                                                        |
-| BETA_FEEDBACK       | Maintainer beta feedback and follow-ups       | Pending |                                                                                                        |
+| Gate ID             | Gate                                          | Result  | Evidence                                                                                                |
+| ------------------- | --------------------------------------------- | ------- | ------------------------------------------------------------------------------------------------------- |
+| CHROMATIC           | Chromatic run and visual review               | Pass    | [merged-main run 38495334262](https://github.com/botelhodylan/maintainer-desk/actions/runs/38495334262) |
+| GITHUB_APP_AUTH     | GitHub App device flow and read-only checks   | Pending |                                                                                                         |
+| PRIVATE_SCAN        | Private-repository permissions and scan       | Pending |                                                                                                         |
+| PARTIAL_PERMISSIONS | Partial permission and unavailable coverage   | Pending |                                                                                                         |
+| PR_CREATION         | Optional pull-request creation                | Pending |                                                                                                         |
+| REMEMBER_ME         | Remember me and secure-store failure          | Pending | [Partial Windows secure-storage provider probe](./acceptance-evidence/windows-secure-storage-probe.md)  |
+| WINDOWS_INSTALL     | Windows install, upgrade, launch, and removal | Pending |                                                                                                         |
+| MACOS_INSTALL       | macOS install, upgrade, launch, and removal   | Pending |                                                                                                         |
+| LINUX_INSTALL       | Linux install, upgrade, launch, and removal   | Pending |                                                                                                         |
+| BETA_FEEDBACK       | Maintainer beta feedback and follow-ups       | Pending |                                                                                                         |
 
 Chromatic details: the final PR run captured 28 stories with no visual changes ([Build 21](https://www.chromatic.com/build?appId=6aceb3f954b5840d076184ff&number=21)). The merged-main run captured 28 stories and accepted the five reviewed device-flow baselines ([Build 22](https://www.chromatic.com/build?appId=6aceb3f954b5840d076184ff&number=22)).
-
-[chromatic-pr]: https://github.com/botelhodylan/maintainer-desk/actions/runs/38494882778
-[chromatic-main]: https://github.com/botelhodylan/maintainer-desk/actions/runs/38495334262
