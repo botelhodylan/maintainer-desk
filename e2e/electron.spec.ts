@@ -20,6 +20,14 @@ test('desktop shell loads the sandboxed preload bridge and runs the opt-in OS se
     })
     try {
       const page = await app.firstWindow()
+      let rendererConsoleErrorCount = 0
+      let rendererPageErrorCount = 0
+      page.on('console', (message) => {
+        if (message.type() === 'error') rendererConsoleErrorCount += 1
+      })
+      page.on('pageerror', () => {
+        rendererPageErrorCount += 1
+      })
       await expect(page.getByText('Sample workspace')).toBeVisible()
       const diagnostics = await page.evaluate(async () => ({
         bridgeAvailable: typeof window.maintainerDesk === 'object',
@@ -94,6 +102,9 @@ test('desktop shell loads the sandboxed preload bridge and runs the opt-in OS se
           persistedCiphertextBase64 = storage.ciphertextBase64
         }
       }
+
+      expect(rendererConsoleErrorCount).toBe(0)
+      expect(rendererPageErrorCount).toBe(0)
     } finally {
       await app.close()
     }
