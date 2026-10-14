@@ -335,7 +335,7 @@ try {
     assert.ok(existsSync(sourceBundle), `Upgrade disk image does not contain ${productName}.app.`)
     run('ditto', [sourceBundle, stagedBundle], 180_000)
     assert.ok(
-      isWithin(canonicalTestRoot, resolve(installedBundle)),
+      isWithin(canonicalTestRoot, realpathSync(installedBundle)),
       'Refusing to replace an app bundle outside the isolated smoke directory.',
     )
     rmSync(installedBundle, { recursive: true, force: true })
