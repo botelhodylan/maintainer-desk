@@ -10,7 +10,7 @@ import {
   rmdirSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join, resolve, sep } from 'node:path'
+import { basename, dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { _electron as electron } from '@playwright/test'
 
@@ -18,7 +18,10 @@ const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const packageJson = JSON.parse(readFileSync(join(projectRoot, 'package.json'), 'utf8'))
 const productName = packageJson.build.productName
 const installerName = `${productName} Setup ${packageJson.version}.exe`
-const installerPath = join(projectRoot, 'release', installerName)
+const configuredInstallerPath = process.env.MAINTAINER_DESK_WINDOWS_INSTALLER_PATH
+const installerPath = configuredInstallerPath
+  ? resolve(projectRoot, configuredInstallerPath)
+  : join(projectRoot, 'release', installerName)
 const uninstallRegistryPath = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall'
 
 function run(command, args, timeout = 120_000) {
@@ -82,6 +85,11 @@ async function waitForUninstallCleanup(directory) {
 }
 
 assert.equal(process.platform, 'win32', 'This smoke test must run on Windows.')
+assert.equal(
+  basename(installerPath),
+  installerName,
+  `Windows installer must be named "${installerName}" to match package.json.`,
+)
 assert.ok(existsSync(installerPath), `Windows installer not found: ${installerPath}`)
 assert.equal(
   installedProductCount(),
@@ -112,6 +120,7 @@ for (const key of Object.keys(appEnvironment)) {
 }
 delete appEnvironment.MAINTAINER_DESK_GITHUB_APP_CLIENT_ID
 delete appEnvironment.MAINTAINER_DESK_GITHUB_APP_SLUG
+delete appEnvironment.MAINTAINER_DESK_WINDOWS_INSTALLER_PATH
 let cleanupSafe = false
 
 try {
